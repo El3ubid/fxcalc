@@ -53,7 +53,7 @@ jobs:
           chmod +x linuxdeploy-x86_64.AppImage linuxdeploy-plugin-appimage-x86_64.AppImage
           ln -s "$PWD/linuxdeploy-plugin-appimage-x86_64.AppImage" "$PWD/linuxdeploy-plugin-appimage"
           export PATH="$PWD:$PATH"
-          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run --appdir AppDir --output appimage
+          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run --appdir AppDir --output appimage --exclude-library=libxkbcommon.so.0 --exclude-library=libxkbcommon-x11.so.0 --exclude-library=libxcb-xkb.so.1 --exclude-library=libXau.so.6 --exclude-library=libXdmcp.so.6
           generated=$(find . -maxdepth 1 -name '*.AppImage' ! -name 'linuxdeploy*' | head -n 1)
           echo "Generated AppImage: $generated"
           mv "$generated" fxcalc-x86_64.AppImage
