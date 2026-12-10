@@ -4,3 +4,8 @@ members = ["crates/core", "crates/app"]
 
 [profile.release]
 opt-level = 3
+
+# xattr 0.2.3 references libc::ENOATTR, removed in newer libc. Vendored
+# patch maps ENOATTR to ENODATA (the real errno) so Linux builds work.
+[patch.crates-io]
+xattr = { path = "crates/vendor/xattr" }
