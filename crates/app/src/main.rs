@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -174,6 +174,10 @@ struct State {
     update_started: bool,
     auto_update: bool,
     custom_titlebar: bool,
+    /// Code of the value just copied, with the time, for the "Copied" flash.
+    copy_flash: Option<(String, Instant)>,
+    /// Settings reset needs a second click within a few seconds.
+    reset_armed: bool,
 }
 
 fn read_settings_text() -> Option<String> {
@@ -191,6 +195,43 @@ fn read_settings_text() -> Option<String> {
     })?;
     std::fs::read_to_string(old_path).ok()
 }
+
+/// RATE_DATE ("2026-12-10") shown as "10 Dec 2026" in the converter header.
+fn rate_date_label() -> String {
+    let mut parts = RATE_DATE.split('-');
+    let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
+        return RATE_DATE.to_string();
+    };
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let name = month
+        .parse::<usize>()
+        .ok()
+        .and_then(|i| MONTHS.get(i.wrapping_sub(1)))
+        .copied()
+        .unwrap_or("?");
+    let day = day.trim_start_matches('0');
+    format!(
+        "{} {} {}",
+        if day.is_empty() { "0" } else { day },
+        name,
+        year
+    )
+}
+
+/// Short user-facing release notes shown on the About page, newest first.
+const CHANGELOG: &[(&str, &str)] = &[
+    (
+        "v0.1.7",
+        "Click a converted rate to copy it; rates date in the header; reset to defaults",
+    ),
+    ("v0.1.6", "Linux window controls when the desktop gives no titlebar"),
+    ("v0.1.5", "Linux build fixes; AppImage added"),
+    ("v0.1.2", "Linux support, themes, optional auto-update"),
+    ("v0.1.1", "Window remembering and settings fixes"),
+    ("v0.1.0", "First release: calculator + currency converter"),
+];
 
 fn settings_path() -> Option<std::path::PathBuf> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -243,6 +284,8 @@ impl State {
             update_started: false,
             auto_update: false,
             custom_titlebar: cfg!(target_os = "linux"),
+            copy_flash: None,
+            reset_armed: false,
         };
         state.load_settings();
         state
@@ -431,6 +474,44 @@ impl State {
             }
         })
         .detach();
+    }
+
+    /// Put a converted value on the clipboard and flash the row briefly.
+    fn copy_value(&mut self, code: &'static str, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copy_flash = Some((code.to_string(), Instant::now()));
+        cx.notify();
+        cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
+            let mut cx = (*cx).clone();
+            async move {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1300))
+                    .await;
+                let _ = entity.update(&mut cx, |this, cx| {
+                    this.copy_flash = None;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Restore every preference to its factory value (window size is kept).
+    fn reset_settings(&mut self, cx: &mut Context<Self>) {
+        self.from = "USD".to_string();
+        self.animations = true;
+        self.show_all = true;
+        self.trim_zeros = false;
+        self.remember_window = true;
+        self.theme = ThemeMode::System;
+        self.accent = Accent::Blue;
+        self.auto_update = false;
+        self.custom_titlebar = cfg!(target_os = "linux");
+        self.tab = Tab::Converter;
+        self.page = Page::Tabs;
+        self.reset_armed = false;
+        self.save_settings();
+        cx.notify();
     }
 
     fn apply_conv(&mut self, action: &KeyAction) {
@@ -625,6 +706,11 @@ impl Render for State {
                 })
                 .unwrap_or_else(|| "—".to_string());
             let is_from = self.from == code;
+            let copied = self
+                .copy_flash
+                .as_ref()
+                .map(|(c, t)| c == code && t.elapsed() < Duration::from_millis(1300))
+                .unwrap_or(false);
             let fc_hsla: Hsla = flag_color(code).into();
             let row = div()
                 .id(SharedString::from(format!("row-{code}")))
@@ -702,7 +788,29 @@ impl Render for State {
                         .child(currency_symbol(code)),
                 )
                 .child(div().flex_1())
-                .child(div().child(value_text));
+                .child({
+                    // Clicking just the number copies it; clicking anywhere
+                    // else on the row switches the base currency.
+                    let copy_text = value_text.clone();
+                    div()
+                        .id(SharedString::from(format!("copy-{code}")))
+                        .px_2()
+                        .py(px(2.0))
+                        .mr(px(-6.0))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_color(if copied { c_accent_text } else { c_text })
+                        .hover(move |s| s.bg(c_hover).text_color(c_accent_text))
+                        .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                            cx.stop_propagation();
+                            this.copy_value(code, copy_text.clone(), cx);
+                        }))
+                        .child(if copied {
+                            format!("✓ {value_text}")
+                        } else {
+                            value_text
+                        })
+                });
             let anim = self.animations;
             let row = row.with_animation(
                 SharedString::from(format!("row-in-{code}")),
@@ -753,7 +861,7 @@ impl Render for State {
         let layout: Vec<Vec<(&'static str, KeyAction, bool)>> = vec![
             vec![
                 ("C", KeyAction::Clear, false),
-                ("⌫", KeyAction::Back, false),
+                ("←", KeyAction::Back, false),
                 ("(", KeyAction::Push("("), false),
                 (")", KeyAction::Push(")"), false),
             ],
@@ -861,7 +969,7 @@ impl Render for State {
             vec![
                 (".", KeyAction::Push(".")),
                 ("0", KeyAction::Push("0")),
-                ("⌫", KeyAction::Back),
+                ("←", KeyAction::Back),
             ],
             vec![("C", KeyAction::Clear), ("%", KeyAction::Push("%"))],
         ];
@@ -928,6 +1036,14 @@ impl Render for State {
         } else {
             self.calc_expr.clone()
         };
+        let calc_copy_text = eval_expression(&self.calc_expr)
+            .map(format_result)
+            .unwrap_or_else(|_| calc_display.clone());
+        let calc_copied = self
+            .copy_flash
+            .as_ref()
+            .map(|(c, t)| c == "CALC" && t.elapsed() < Duration::from_millis(1300))
+            .unwrap_or(false);
 
         // --- tab bar ---
         let mut tab_buttons: Vec<Stateful<Div>> = Vec::new();
@@ -1508,7 +1624,7 @@ impl Render for State {
         let about_content = {
             let mut about_rows: Vec<Div> = Vec::new();
             for (k, v) in [
-                ("Version".to_string(), "0.1.0".to_string()),
+                ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
                 (
                     "Rates snapshot".to_string(),
                     format!("{} · {} currencies", RATE_DATE, RATES_PER_EUR.len()),
@@ -1650,6 +1766,28 @@ impl Render for State {
                 )
                 .child(
                     div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .w_full()
+                        .rounded_md()
+                        .bg(c_panel)
+                        .p_3()
+                        .child(div().child("What's new"))
+                        .children(
+                            CHANGELOG
+                                .iter()
+                                .map(|(ver, text)| {
+                                    div()
+                                        .text_sm()
+                                        .text_color(c_sub)
+                                        .child(format!("{ver} — {text}"))
+                                })
+                                .collect::<Vec<_>>(),
+                        ),
+                )
+                .child(
+                    div()
                         .text_sm()
                         .text_color(c_sub)
                         .child("Built with Rust + GPUI · Rates: ExchangeRate-API snapshot"),
@@ -1722,6 +1860,13 @@ impl Render for State {
                                                     .text_color(c_accent_text)
                                                     .child(format!("{} ▾", self.from)),
                                             ),
+                                    )
+                                    .child(
+                                        div()
+                                            .pr_1()
+                                            .text_sm()
+                                            .text_color(c_sub)
+                                            .child(format!("Rates · {}", rate_date_label())),
                                     )
                              )
                             .child(
@@ -1908,9 +2053,22 @@ impl Render for State {
                         .p_3()
                         .child(
                             div()
+                                .id("calc-display-copy")
+                                .w_full()
+                                .cursor_pointer()
+                                .rounded_sm()
+                                .hover(|s| s.text_color(c_accent_text))
+                                .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                                    cx.stop_propagation();
+                                    this.copy_value("CALC", calc_copy_text.clone(), cx);
+                                }))
                                 .text_3xl()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(calc_display)
+                                .child(if calc_copied {
+                                    format!("✓ {calc_display}")
+                                } else {
+                                    calc_display
+                                })
                                 .with_animation(
                                     SharedString::from(format!(
                                         "calc-eq-{}",
@@ -1957,6 +2115,72 @@ impl Render for State {
                             .child("Settings"),
                     )
                     .children(settings_rows)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .pt_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(c_sub)
+                                    .child("Ctrl+Tab tabs · Esc clear · click a rate to copy"),
+                            )
+                            .child({
+                                let armed = self.reset_armed;
+                                div()
+                                    .id("reset-settings")
+                                    .px_2()
+                                    .py(px(4.0))
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .text_sm()
+                                    .text_color(if armed { c_accent_text } else { c_sub })
+                                    .hover(move |s| s.bg(c_hover))
+                                    .on_click(cx.listener(
+                                        |this, _ev: &ClickEvent, _w, cx| {
+                                            if this.reset_armed {
+                                                this.reset_settings(cx);
+                                                return;
+                                            }
+                                            this.reset_armed = true;
+                                            cx.notify();
+                                            cx.spawn(
+                                                |entity: WeakEntity<State>,
+                                                 cx: &mut AsyncApp| {
+                                                    let mut cx = (*cx).clone();
+                                                    async move {
+                                                        cx.background_executor()
+                                                            .timer(Duration::from_millis(
+                                                                4000,
+                                                            ))
+                                                            .await;
+                                                        let _ = entity.update(
+                                                            &mut cx,
+                                                            |this, cx| {
+                                                                if this.reset_armed {
+                                                                    this.reset_armed = false;
+                                                                    cx.notify();
+                                                                }
+                                                            },
+                                                        );
+                                                    }
+                                                },
+                                            )
+                                            .detach();
+                                        },
+                                    ))
+                                    .child(if armed {
+                                        "Click again to reset"
+                                    } else {
+                                        "Reset to defaults"
+                                    })
+                            }),
+                    )
                     .when(self.picker_mounted, |this| {
                         this.child(
                             div()

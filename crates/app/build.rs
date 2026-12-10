@@ -7,6 +7,11 @@ fn main() {
     {
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon("assets/fxcalc.ico");
+        // File properties shown by Explorer and Task Manager.
+        resource.set("ProductName", "FXCalc");
+        resource.set("FileDescription", "FXCalc - offline calculator and currency converter");
+        resource.set("CompanyName", "FXCalc");
+        resource.set("LegalCopyright", "MIT licensed");
         resource
             .compile()
             .expect("failed to compile Windows resources (icon)");
