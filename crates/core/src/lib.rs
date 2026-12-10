@@ -1,0 +1,433 @@
+//! FXCalc core: arithmetic expression evaluation and offline currency
+//! conversion against a bundled public exchange-rate snapshot
+//! (see `rates.rs` for source, date, and units-per-EUR table).
+
+include!("rates.rs");
+
+fn rate_per_eur(code: &str) -> Result<f64, String> {
+    RATES_PER_EUR
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, r)| *r)
+        .ok_or_else(|| format!("unknown currency code '{code}'"))
+}
+
+/// Convert `amount` from currency `from` to currency `to` using the bundled rates.
+pub fn convert(amount: f64, from: &str, to: &str) -> Result<f64, String> {
+    if !amount.is_finite() {
+        return Err("amount must be finite".to_string());
+    }
+    let from_rate = rate_per_eur(&from.to_ascii_uppercase())?;
+    let to_rate = rate_per_eur(&to.to_ascii_uppercase())?;
+    Ok(amount * to_rate / from_rate)
+}
+
+/// Convert `amount` from `from` into every bundled currency, in table order.
+pub fn convert_all(amount: f64, from: &str) -> Result<Vec<(&'static str, f64)>, String> {
+    let mut out = Vec::with_capacity(RATES_PER_EUR.len());
+    for (code, _) in RATES_PER_EUR {
+        out.push((*code, convert(amount, from, code)?));
+    }
+    Ok(out)
+}
+
+/// Broad region label for a currency code, used for picker filtering.
+/// Returns "World" for basket/supranational codes (e.g. XDR).
+pub fn region_for(code: &str) -> &'static str {
+    match code {
+        "EGP" | "AED" | "SAR" | "QAR" | "KWD" | "OMR" | "BHD" | "JOD" | "IQD"
+        | "IRR" | "LBP" | "SYP" | "YER" | "TRY" => "Middle East",
+        "EUR" | "GBP" | "CHF" | "SEK" | "NOK" | "DKK" | "ISK" | "CZK" | "PLN" | "HUF"
+        | "RON" | "ALL" | "BAM" | "BGN" | "BYN" | "FOK" | "GGP" | "GIP" | "HRK" | "IMP"
+        | "JEP" | "MDL" | "MKD" | "RSD" | "UAH" | "RUB" => "Europe",
+        "USD" | "CAD" | "MXN" | "BRL" | "ARS" | "CLP" | "COP" | "PEN" | "UYU" | "PYG"
+        | "BOB" | "VES" | "CLF" | "CRC" | "CUP" | "DOP" | "GTQ" | "GYD" | "HNL" | "HTG"
+        | "JMD" | "NIO" | "PAB" | "TTD" | "BBD" | "BSD" | "BZD" | "KYD" | "XCD" | "ANG"
+        | "AWG" | "XCG" | "SRD" | "FKP" | "BMD" => "Americas",
+        "JPY" | "CNY" | "CNH" | "HKD" | "TWD" | "SGD" | "KRW" | "INR" | "BDT" | "PKR"
+        | "LKR" | "NPR" | "BTN" | "IDR" | "MYR" | "PHP" | "THB" | "VND" | "KHR" | "LAK"
+        | "MMK" | "MNT" | "MOP" | "AFN" | "KGS" | "KZT" | "TJS" | "TMT" | "UZS" | "AMD"
+        | "AZN" | "BND" | "MVR" | "GEL" => "Asia",
+        "ZAR" | "NGN" | "KES" | "MAD" | "DZD" | "ERN" | "ETB" | "GHS" | "GMD" | "GNF"
+        | "LRD" | "LSL" | "NAD" | "SLE" | "SLL" | "SOS" | "SSP" | "STN" | "SZL" | "UGX"
+        | "TZS" | "ZMW" | "ZWG" | "ZWL" | "AOA" | "BIF" | "BWP" | "CDF" | "CVE" | "DJF"
+        | "KMF" | "LYD" | "MGA" | "MRU" | "MUR" | "MWK" | "MZN" | "RWF" | "SCR" | "SDG"
+        | "SHP" | "TND" | "XAF" | "XOF" => "Africa",
+        "AUD" | "NZD" | "FJD" | "PGK" | "SBD" | "TOP" | "VUV" | "WST" | "KID" | "TVD"
+        | "XPF" => "Oceania",
+        _ => "World",
+    }
+}
+
+/// Common currency symbol for a code, or "" when there is no widely used one.
+pub fn currency_symbol(code: &str) -> &'static str {
+    match code {
+        "USD" | "CAD" | "AUD" | "NZD" | "HKD" | "SGD" | "MXN" => "$",
+        "BRL" => "R$",
+        "EUR" => "€",
+        "GBP" => "£",
+        "JPY" | "CNY" | "CNH" => "¥",
+        "INR" => "₹",
+        "KRW" => "₩",
+        "TRY" => "₺",
+        "RUB" => "₽",
+        "THB" => "฿",
+        "ILS" => "₪",
+        "EGP" => "E£",
+        "AED" => "DH",
+        "SAR" => "SR",
+        "QAR" => "QR",
+        "KWD" => "KD",
+        "OMR" => "RO",
+        "BHD" => "BD",
+        "JOD" => "JD",
+        "ZAR" => "R",
+        "CHF" => "Fr",
+        "SEK" | "NOK" | "DKK" | "ISK" => "kr",
+        "PLN" => "zł",
+        "CZK" => "Kč",
+        "HUF" => "Ft",
+        _ => "",
+    }
+}
+
+/// Minor-unit decimal places conventionally used for display.
+pub fn decimals_for(code: &str) -> usize {
+    match code.to_ascii_uppercase().as_str() {
+        "JPY" | "KRW" | "IDR" | "HUF" | "VND" | "CLP" | "ISK" => 0,
+        _ => 2,
+    }
+}
+
+/// Format a converted amount for display in the given currency.
+pub fn format_currency(amount: f64, code: &str) -> String {
+    format!("{:.*}", decimals_for(code), amount)
+}
+
+/// Format a calculator result: integers plain, fractions trimmed to 10 decimals.
+pub fn format_result(v: f64) -> String {
+    if v == 0.0 {
+        return "0".to_string();
+    }
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        return format!("{}", v as i64);
+    }
+    let s = format!("{v:.10}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Expression evaluation
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Num(f64),
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    LParen,
+    RParen,
+    Percent,
+}
+
+fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            ' ' | '\t' => i += 1,
+            '0'..='9' | '.' => {
+                let start = i;
+                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                    i += 1;
+                }
+                let text: String = chars[start..i].iter().collect();
+                if text.matches('.').count() > 1 || text == "." {
+                    return Err(format!("invalid number '{text}'"));
+                }
+                let v: f64 = text
+                    .parse()
+                    .map_err(|_| format!("invalid number '{text}'"))?;
+                toks.push(Tok::Num(v));
+            }
+            '+' => {
+                toks.push(Tok::Plus);
+                i += 1;
+            }
+            '-' | '−' => {
+                toks.push(Tok::Minus);
+                i += 1;
+            }
+            '*' | '×' | 'x' => {
+                toks.push(Tok::Star);
+                i += 1;
+            }
+            '/' | '÷' => {
+                toks.push(Tok::Slash);
+                i += 1;
+            }
+            '(' => {
+                toks.push(Tok::LParen);
+                i += 1;
+            }
+            ')' => {
+                toks.push(Tok::RParen);
+                i += 1;
+            }
+            '%' => {
+                toks.push(Tok::Percent);
+                i += 1;
+            }
+            other => return Err(format!("unexpected character '{other}'")),
+        }
+    }
+    Ok(toks)
+}
+
+struct Parser {
+    toks: Vec<Tok>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.pos)
+    }
+    fn next(&mut self) -> Option<Tok> {
+        let t = self.toks.get(self.pos).cloned();
+        if t.is_some() {
+            self.pos += 1;
+        }
+        t
+    }
+
+    fn parse_expr(&mut self) -> Result<f64, String> {
+        let mut value = self.parse_term()?;
+        loop {
+            match self.peek() {
+                Some(Tok::Plus) => {
+                    self.next();
+                    value += self.parse_term()?;
+                }
+                Some(Tok::Minus) => {
+                    self.next();
+                    value -= self.parse_term()?;
+                }
+                _ => break,
+            }
+        }
+        Ok(value)
+    }
+
+    fn parse_term(&mut self) -> Result<f64, String> {
+        let mut value = self.parse_factor()?;
+        loop {
+            match self.peek() {
+                Some(Tok::Star) => {
+                    self.next();
+                    value *= self.parse_factor()?;
+                }
+                Some(Tok::Slash) => {
+                    self.next();
+                    let rhs = self.parse_factor()?;
+                    if rhs == 0.0 {
+                        return Err("division by zero".to_string());
+                    }
+                    value /= rhs;
+                }
+                _ => break,
+            }
+        }
+        Ok(value)
+    }
+
+    fn parse_factor(&mut self) -> Result<f64, String> {
+        if matches!(self.peek(), Some(Tok::Minus)) {
+            self.next();
+            let v = -self.parse_factor()?;
+            return Ok(self.parse_postfix(v));
+        }
+        if matches!(self.peek(), Some(Tok::Plus)) {
+            self.next();
+            let v = self.parse_factor()?;
+            return Ok(self.parse_postfix(v));
+        }
+        let v = self.parse_primary()?;
+        Ok(self.parse_postfix(v))
+    }
+
+    fn parse_postfix(&mut self, mut v: f64) -> f64 {
+        while matches!(self.peek(), Some(Tok::Percent)) {
+            self.next();
+            v /= 100.0;
+        }
+        v
+    }
+
+    fn parse_primary(&mut self) -> Result<f64, String> {
+        match self.next() {
+            Some(Tok::Num(n)) => Ok(n),
+            Some(Tok::LParen) => {
+                let v = self.parse_expr()?;
+                match self.next() {
+                    Some(Tok::RParen) => Ok(v),
+                    _ => Err("missing closing parenthesis".to_string()),
+                }
+            }
+            Some(t) => Err(format!("unexpected token {t:?}")),
+            None => Err("unexpected end of expression".to_string()),
+        }
+    }
+}
+
+/// Evaluate an arithmetic expression: `+ - * / ( )`, unary +/-, postfix `%`.
+/// `×`, `÷`, `−` and `x` are accepted as aliases for `*`, `/`, `-`.
+pub fn eval_expression(input: &str) -> Result<f64, String> {
+    let toks = tokenize(input)?;
+    if toks.is_empty() {
+        return Err("empty expression".to_string());
+    }
+    let mut parser = Parser { toks, pos: 0 };
+    let value = parser.parse_expr()?;
+    if parser.pos != parser.toks.len() {
+        return Err(format!(
+            "unexpected trailing token {:?}",
+            parser.toks[parser.pos]
+        ));
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eval_ok(s: &str) -> f64 {
+        eval_expression(s).unwrap_or_else(|e| panic!("eval({s:?}) failed: {e}"))
+    }
+
+    #[test]
+    fn arithmetic() {
+        assert_eq!(eval_ok("2+3*4"), 14.0);
+        assert_eq!(eval_ok("(2+3)*4"), 20.0);
+        assert_eq!(eval_ok("10/4"), 2.5);
+        assert_eq!(eval_ok("1.5*2"), 3.0);
+        assert_eq!(eval_ok("19.99*2"), 39.98);
+    }
+
+    #[test]
+    fn unary_and_percent() {
+        assert_eq!(eval_ok("-5+3"), -2.0);
+        assert_eq!(eval_ok("50%"), 0.5);
+        assert_eq!(eval_ok("200*10%"), 20.0);
+    }
+
+    #[test]
+    fn unicode_operators() {
+        assert_eq!(eval_ok("3×4÷2"), 6.0);
+    }
+
+    #[test]
+    fn errors() {
+        for bad in ["", "2+", "2**3", "(2+3", "2+3)", "abc", "2..3", "."] {
+            assert!(eval_expression(bad).is_err(), "expected error for {bad:?}");
+        }
+        assert_eq!(eval_expression("1/0"), Err("division by zero".to_string()));
+    }
+
+    #[test]
+    fn float_formatting() {
+        assert_eq!(format_result(eval_ok("0.1+0.2")), "0.3");
+        assert_eq!(format_result(42.0), "42");
+        assert_eq!(format_result(2.5), "2.5");
+        assert_eq!(format_result(-0.0), "0");
+    }
+
+    #[test]
+    fn conversion() {
+        let usd_per_eur = rate_per_eur("USD").unwrap();
+        let eur = convert(usd_per_eur, "USD", "EUR").unwrap();
+        assert!((eur - 1.0).abs() < 1e-9, "got {eur}");
+        assert_eq!(convert(1.0, "EUR", "USD").unwrap(), usd_per_eur);
+        assert_eq!(
+            convert(1.0, "EUR", "JPY").unwrap(),
+            rate_per_eur("JPY").unwrap()
+        );
+        // Round trip through a cross rate.
+        let jpy = convert(250.0, "USD", "JPY").unwrap();
+        let back = convert(jpy, "JPY", "USD").unwrap();
+        assert!((back - 250.0).abs() < 1e-9, "got {back}");
+        assert!(convert(1.0, "USD", "XXX").is_err());
+        assert!(convert(f64::NAN, "USD", "EUR").is_err());
+    }
+
+    #[test]
+    fn convert_all_covers_table() {
+        let all = convert_all(1.0, "EUR").unwrap();
+        assert_eq!(all.len(), RATES_PER_EUR.len());
+        assert_eq!(all[0], ("EUR", 1.0));
+        let usd = rate_per_eur("USD").unwrap();
+        assert!(all.iter().any(|(c, v)| *c == "USD" && *v == usd));
+    }
+
+    #[test]
+    fn currency_formatting() {
+        assert_eq!(format_currency(123.456, "USD"), "123.46");
+        assert_eq!(format_currency(123.6, "JPY"), "124");
+        assert_eq!(format_currency(1435.52, "KRW"), "1436");
+    }
+
+    #[test]
+    fn symbols() {
+        assert_eq!(currency_symbol("USD"), "$");
+        assert_eq!(currency_symbol("EUR"), "€");
+        assert_eq!(currency_symbol("GBP"), "£");
+        assert_eq!(currency_symbol("JPY"), "¥");
+        assert_eq!(currency_symbol("EGP"), "E£");
+        assert_eq!(currency_symbol("XDR"), "");
+    }
+
+    #[test]
+    fn snapshot_sanity() {
+        assert!(RATES_PER_EUR.len() >= 160, "only {} currencies", RATES_PER_EUR.len());
+        assert!(RATES_PER_EUR.iter().all(|(_, r)| *r > 0.0));
+        assert_eq!(RATE_DATE.len(), 10);
+        // Middle East currencies are bundled and ordered near the front.
+        for code in [
+            "EGP", "AED", "SAR", "QAR", "KWD", "OMR", "BHD", "JOD", "IQD",
+        ] {
+            assert!(rate_per_eur(code).is_ok(), "missing {code}");
+            let pos = RATES_PER_EUR.iter().position(|(c, _)| *c == code).unwrap();
+            assert!(pos < 20, "{code} at position {pos}, expected near front");
+        }
+    }
+
+    #[test]
+    fn regions() {
+        assert_eq!(region_for("EGP"), "Middle East");
+        assert_eq!(region_for("AED"), "Middle East");
+        assert_eq!(region_for("EUR"), "Europe");
+        assert_eq!(region_for("GBP"), "Europe");
+        assert_eq!(region_for("USD"), "Americas");
+        assert_eq!(region_for("BRL"), "Americas");
+        assert_eq!(region_for("JPY"), "Asia");
+        assert_eq!(region_for("INR"), "Asia");
+        assert_eq!(region_for("ZAR"), "Africa");
+        assert_eq!(region_for("NGN"), "Africa");
+        assert_eq!(region_for("AUD"), "Oceania");
+        assert_eq!(region_for("NZD"), "Oceania");
+        assert_eq!(region_for("XDR"), "World");
+        // Every bundled code maps to a named region (World is the fallback).
+        for (code, _) in RATES_PER_EUR {
+            assert!(!region_for(code).is_empty(), "{code} has no region");
+        }
+    }
+}

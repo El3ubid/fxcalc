@@ -1,0 +1,19 @@
+[package]
+name = "fxcalc"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Offline calculator with currency converter (Rust + GPUI)"
+
+[[bin]]
+name = "fxcalc"
+path = "src/main.rs"
+
+[build-dependencies]
+winresource = "0.1"
+image = "0.25"
+
+[dependencies]
+anyhow = "1"
+gpui = "0.2.2"
+fxcalc-core = { path = "../core" }

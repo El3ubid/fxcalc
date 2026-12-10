@@ -1,0 +1,2339 @@
+#![windows_subsystem = "windows"]
+
+use std::time::Duration;
+
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+
+mod flags;
+
+mod flag_colors {
+    include!(concat!(env!("OUT_DIR"), "/flag_colors.rs"));
+}
+
+/// Dominant color of a currency's flag (build-time computed), falling back
+/// to a per-region color when no flag color is available (e.g. XDR).
+fn flag_color(code: &str) -> Rgba {
+    let (r, g, b) = flag_colors::flag_color(code);
+    if (r, g, b) != (0, 0, 0) {
+        return rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32);
+    }
+    match region_for(code) {
+        "Middle East" => rgb(0xe3b34e),
+        "Europe" => rgb(0x3b82f6),
+        "Americas" => rgb(0x27a35f),
+        "Asia" => rgb(0xd94f4f),
+        "Africa" => rgb(0x7c5cd6),
+        "Oceania" => rgb(0x2aa8b5),
+        _ => rgb(0x71717a),
+    }
+}
+use fxcalc_core::{
+    convert_all, currency_symbol, eval_expression, format_currency, format_result, region_for,
+    RATE_DATE, RATES_PER_EUR,
+};
+
+const PINNED: &[&str] = &[
+    "USD", "EUR", "GBP", "EGP", "AED", "SAR", "QAR", "KWD", "OMR", "BHD", "JOD", "JPY",
+    "CHF", "CAD", "AUD", "CNY", "INR", "KRW", "TRY",
+];
+
+#[derive(Clone)]
+enum KeyAction {
+    Push(&'static str),
+    Back,
+    Clear,
+    Equals,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RegionFilter {
+    All,
+    MiddleEast,
+    Europe,
+    Americas,
+    Asia,
+    Africa,
+    Oceania,
+}
+
+impl RegionFilter {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::MiddleEast => "Middle East",
+            Self::Europe => "Europe",
+            Self::Americas => "Americas",
+            Self::Asia => "Asia",
+            Self::Africa => "Africa",
+            Self::Oceania => "Oceania",
+        }
+    }
+
+    const ALL: [Self; 7] = [
+        Self::All,
+        Self::MiddleEast,
+        Self::Europe,
+        Self::Americas,
+        Self::Asia,
+        Self::Africa,
+        Self::Oceania,
+    ];
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Tabs,
+    Settings,
+    About,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThemeMode {
+    System,
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    const ALL: [Self; 3] = [Self::System, Self::Dark, Self::Light];
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Accent {
+    Blue,
+    Rust,
+    Green,
+    Violet,
+}
+
+impl Accent {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Blue => "blue",
+            Self::Rust => "rust",
+            Self::Green => "green",
+            Self::Violet => "violet",
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Blue => "Blue",
+            Self::Rust => "Rust",
+            Self::Green => "Green",
+            Self::Violet => "Violet",
+        }
+    }
+
+    const ALL: [Self; 4] = [Self::Blue, Self::Rust, Self::Green, Self::Violet];
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Converter,
+    Calculator,
+    Settings,
+}
+
+struct State {
+    conv_expr: String,
+    calc_expr: String,
+    conv_gen: u32,
+    calc_gen: u32,
+    from: String,
+    scroll: ScrollHandle,
+    tab: Tab,
+    page: Page,
+    animations: bool,
+    show_all: bool,
+    trim_zeros: bool,
+    show_picker: bool,
+    picker_mounted: bool,
+    picker_gen: u32,
+    picker_scroll: ScrollHandle,
+    picker_query: String,
+    picker_region: RegionFilter,
+    remember_window: bool,
+    win_bounds: Option<(f32, f32, f32, f32)>,
+    theme: ThemeMode,
+    accent: Accent,
+    system_dark: bool,
+    board_drag: Option<(f32, f32)>,
+    picker_drag: Option<(f32, f32)>,
+    update_status: String,
+    update_tag: Option<String>,
+}
+
+fn settings_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA").map(|p| {
+        let mut d = std::path::PathBuf::from(p);
+        d.push("RateCalc");
+        d.push("settings.txt");
+        d
+    })
+}
+
+impl State {
+    fn new() -> Self {
+        let mut state = Self {
+            conv_expr: String::new(),
+            calc_expr: String::new(),
+            conv_gen: 0,
+            calc_gen: 0,
+            from: "USD".to_string(),
+            scroll: ScrollHandle::new(),
+            tab: Tab::Converter,
+            page: Page::Tabs,
+            animations: true,
+            show_all: true,
+            trim_zeros: false,
+            show_picker: false,
+            picker_mounted: false,
+            picker_gen: 0,
+            picker_scroll: ScrollHandle::new(),
+            picker_query: String::new(),
+            picker_region: RegionFilter::All,
+            remember_window: true,
+            win_bounds: None,
+            theme: ThemeMode::System,
+            accent: Accent::Blue,
+            system_dark: system_is_dark(),
+            board_drag: None,
+            picker_drag: None,
+            update_status: "Not checked yet".to_string(),
+            update_tag: None,
+        };
+        state.load_settings();
+        state
+    }
+
+    fn load_settings(&mut self) {
+        let Some(path) = settings_path() else { return };
+        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let mut remember = true;
+        let mut tab_name: Option<String> = None;
+        let mut theme_str: Option<String> = None;
+        let mut accent_str: Option<String> = None;
+        let (mut wx, mut wy, mut ww, mut wh) = (None, None, None, None);
+        for line in text.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                match key {
+                    "base" if !value.is_empty() => self.from = value.to_string(),
+                    "animations" => self.animations = value == "true",
+                    "show_all" => self.show_all = value == "true",
+                    "trim_zeros" => self.trim_zeros = value == "true",
+                    "remember" => remember = value == "true",
+                    "tab" => tab_name = Some(value.to_string()),
+                    "win_x" => wx = value.parse().ok(),
+                    "win_y" => wy = value.parse().ok(),
+                    "win_w" => ww = value.parse().ok(),
+                    "win_h" => wh = value.parse().ok(),
+                    "theme" => theme_str = Some(value.to_string()),
+                    "accent" => accent_str = Some(value.to_string()),
+                    _ => {}
+                }
+            }
+        }
+        self.remember_window = remember;
+        if let Some(t) = theme_str.as_deref() {
+            self.theme = match t {
+                "dark" => ThemeMode::Dark,
+                "light" => ThemeMode::Light,
+                _ => ThemeMode::System,
+            };
+        }
+        if let Some(a) = accent_str.as_deref() {
+            self.accent = match a {
+                "rust" => Accent::Rust,
+                "green" => Accent::Green,
+                "violet" => Accent::Violet,
+                _ => Accent::Blue,
+            };
+        }
+        if remember {
+            if let Some(t) = tab_name.as_deref() {
+                self.tab = match t {
+                    "calculator" => Tab::Calculator,
+                    "settings" => Tab::Settings,
+                    _ => Tab::Converter,
+                };
+            }
+            if let (Some(x), Some(y), Some(w), Some(h)) = (wx, wy, ww, wh) {
+                if w > 0.0 && h > 0.0 {
+                    self.win_bounds = Some((x, y, w, h));
+                }
+            }
+        }
+    }
+
+    fn save_settings(&self) {
+        let Some(path) = settings_path() else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let (wx, wy, ww, wh) = self.win_bounds.unwrap_or((0.0, 0.0, 480.0, 720.0));
+        let tab_name = match self.tab {
+            Tab::Converter => "converter",
+            Tab::Calculator => "calculator",
+            Tab::Settings => "settings",
+        };
+        let text = format!(
+            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
+            self.from,
+            self.animations,
+            self.show_all,
+            self.trim_zeros,
+            self.theme.as_str(),
+            self.accent.as_str(),
+            self.remember_window,
+            tab_name,
+            wx as i32,
+            wy as i32,
+            ww as i32,
+            wh as i32
+        );
+        let _ = std::fs::write(path, text);
+    }
+
+    fn amount(&self) -> Option<f64> {
+        if self.conv_expr.trim().is_empty() {
+            return Some(0.0);
+        }
+        eval_expression(&self.conv_expr)
+            .ok()
+            .filter(|v| v.is_finite())
+    }
+
+    fn open_picker(&mut self) {
+        self.show_picker = true;
+        self.picker_mounted = true;
+        self.picker_gen = self.picker_gen.wrapping_add(1);
+    }
+
+    fn close_picker(&mut self, cx: &mut Context<Self>) {
+        if !self.show_picker {
+            return;
+        }
+        self.show_picker = false;
+        if self.animations {
+            cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
+                let mut cx = (*cx).clone();
+                async move {
+                Timer::after(Duration::from_millis(180)).await;
+                let _ = entity.update(&mut cx, |this, cx| {
+                    if !this.show_picker {
+                        this.picker_mounted = false;
+                    }
+                    cx.notify();
+                });
+                }
+            })
+            .detach();
+        } else {
+            self.picker_mounted = false;
+        }
+    }
+
+    fn spawn_update_check(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
+            let mut cx = (*cx).clone();
+            async move {
+                let (status, tag) = check_latest_release();
+                let _ = entity.update(&mut cx, |this, cx| {
+                    this.update_status = status;
+                    this.update_tag = tag;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn apply_conv(&mut self, action: &KeyAction) {
+        match action {
+            KeyAction::Push(s) => self.conv_expr.push_str(s),
+            KeyAction::Back => {
+                self.conv_expr.pop();
+            }
+            KeyAction::Clear => self.conv_expr.clear(),
+            KeyAction::Equals => {
+                if let Ok(v) = eval_expression(&self.conv_expr) {
+                    self.conv_expr = format_result(v);
+                    self.conv_gen = self.conv_gen.wrapping_add(1);
+                }
+            }
+        }
+    }
+
+    fn apply(&mut self, action: &KeyAction) {
+        match action {
+            KeyAction::Push(s) => self.calc_expr.push_str(s),
+            KeyAction::Back => {
+                self.calc_expr.pop();
+            }
+            KeyAction::Clear => self.calc_expr.clear(),
+            KeyAction::Equals => {
+                if let Ok(v) = eval_expression(&self.calc_expr) {
+                    self.calc_expr = format_result(v);
+                    self.calc_gen = self.calc_gen.wrapping_add(1);
+                }
+            }
+        }
+    }
+}
+
+impl Render for State {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let wb = window.bounds();
+        let wb_tuple = (
+            f32::from(wb.origin.x),
+            f32::from(wb.origin.y),
+            f32::from(wb.size.width),
+            f32::from(wb.size.height),
+        );
+        if self.win_bounds != Some(wb_tuple) {
+            self.win_bounds = Some(wb_tuple);
+            if self.remember_window {
+                self.save_settings();
+            }
+        }
+
+        let dark = match self.theme {
+            ThemeMode::Dark => true,
+            ThemeMode::Light => false,
+            ThemeMode::System => self.system_dark,
+        };
+        let (c_bg, c_panel, c_panel2, c_btn, c_row_sel, c_hover, c_text, c_sub, c_border) =
+            if dark {
+                (
+                    rgb(0x111113),
+                    rgb(0x1c1c1f),
+                    rgb(0x141416),
+                    rgb(0x212124),
+                    rgb(0x232326),
+                    rgb(0x26262a),
+                    rgb(0xf4f4f5),
+                    rgb(0xa1a1aa),
+                    hsla(0.0, 0.0, 1.0, 0.08),
+                )
+            } else {
+                (
+                    rgb(0xf4f4f5),
+                    rgb(0xffffff),
+                    rgb(0xe9e9ec),
+                    rgb(0xe4e4e7),
+                    rgb(0xe9e9ec),
+                    rgb(0xdedee2),
+                    rgb(0x18181b),
+                    rgb(0x52525b),
+                    hsla(0.0, 0.0, 0.0, 0.10),
+                )
+            };
+        let (c_accent, c_accent_text, c_accent_hover) = match (self.accent, dark) {
+            (Accent::Blue, true) => (rgb(0x2f6fd6), rgb(0x8ab8ff), rgb(0x3a7de8)),
+            (Accent::Blue, false) => (rgb(0x2b62c4), rgb(0x2b62c4), rgb(0x2563c9)),
+            (Accent::Rust, true) => (rgb(0xd95f26), rgb(0xf0a06a), rgb(0xe56f33)),
+            (Accent::Rust, false) => (rgb(0xc2521c), rgb(0xc2521c), rgb(0xa8481a)),
+            (Accent::Green, true) => (rgb(0x1f9d63), rgb(0x5fce97), rgb(0x28b874)),
+            (Accent::Green, false) => (rgb(0x178a52), rgb(0x178a52), rgb(0x147449)),
+            (Accent::Violet, true) => (rgb(0x7c5cd6), rgb(0xa78bfa), rgb(0x8a6fe0)),
+            (Accent::Violet, false) => (rgb(0x6d4fc4), rgb(0x6d4fc4), rgb(0x5d41ad)),
+        };
+        let c_accent_hsla: Hsla = c_accent.into();
+
+        let amount = self.amount();
+        let converted = amount.and_then(|a| convert_all(a, &self.from).ok());
+
+        // --- currency board rows (click a row to make it the base currency) ---
+        let codes: Vec<&'static str> = if self.picker_region != RegionFilter::All {
+            RATES_PER_EUR
+                .iter()
+                .filter(|(c, _)| region_for(c) == self.picker_region.as_str())
+                .map(|(c, _)| *c)
+                .collect()
+        } else if self.show_all {
+            RATES_PER_EUR.iter().map(|(c, _)| *c).collect()
+        } else {
+            PINNED
+                .iter()
+                .copied()
+                .filter(|c| RATES_PER_EUR.iter().any(|(rc, _)| rc == c))
+                .collect()
+        };
+        let board_count = codes.len() as f32;
+        let mut rows: Vec<AnimationElement<Stateful<Div>>> = Vec::with_capacity(codes.len());
+        for code in codes {
+            let value_text = converted
+                .as_ref()
+                .and_then(|all| all.iter().find(|(c, _)| *c == code).map(|(_, v)| *v))
+                .map(|v| {
+                    let s = format_currency(v, code);
+                    if self.trim_zeros {
+                        s.trim_end_matches('0').trim_end_matches('.').to_string()
+                    } else {
+                        s
+                    }
+                })
+                .unwrap_or_else(|| "—".to_string());
+            let is_from = self.from == code;
+            let fc_hsla: Hsla = flag_color(code).into();
+            let row = div()
+                .id(SharedString::from(format!("row-{code}")))
+                .flex()
+                 
+                .w_full()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .py(px(8.0))
+                .rounded_md()
+                .cursor_pointer()
+                .bg(if is_from {
+                    c_row_sel
+                } else {
+                    c_panel
+                })
+                .border_1()
+                .border_color(c_border)
+                .border_l_2()
+                .border_color(if is_from {
+                    c_accent_hsla
+                } else {
+                    c_border
+                })
+                .hover(move |s| {
+                    s.bg(c_hover).border_color(fc_hsla).shadow(vec![BoxShadow {
+                        color: Hsla {
+                            a: 0.45,
+                            ..fc_hsla
+                        },
+                        offset: point(px(0.0), px(0.0)),
+                        blur_radius: px(12.0),
+                        spread_radius: px(0.0),
+                    }])
+                })
+                .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                    this.from = code.to_string();
+                    this.conv_gen = this.conv_gen.wrapping_add(1);
+                    this.save_settings();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(26.0))
+                        .h(px(19.0))
+                        .rounded_sm()
+                        .overflow_hidden()
+                        .bg(c_panel2)
+                        .border_1()
+                        .border_color(c_border)
+                        .child(
+                            img(SharedString::from(format!("flags/{code}.png")))
+                                .w_full()
+                                .h_full()
+                                .object_fit(ObjectFit::Cover),
+                        ),
+                )
+                .child(
+                    div()
+                        .ml_2()
+                        .font_weight(if is_from {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(c_text)
+                        .child(code.to_string()),
+                )
+                .child(
+                    div()
+                        .ml_2()
+                        .text_sm()
+                        .text_color(c_sub)
+                        .child(currency_symbol(code)),
+                )
+                .child(div().flex_1())
+                .child(div().child(value_text));
+            let anim = self.animations;
+            let row = row.with_animation(
+                SharedString::from(format!("row-in-{code}")),
+                Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+                move |div, progress| div.opacity(if anim { progress } else { 1.0 }),
+            );
+            rows.push(row);
+        }
+
+        let board_viewport = (f32::from(window.bounds().size.height) - 420.0).max(80.0);
+        let board_content_h = board_count * 39.0;
+        let board_thumb_h = if board_content_h <= board_viewport {
+            board_viewport
+        } else {
+            (board_viewport * board_viewport / board_content_h).clamp(24.0, board_viewport)
+        };
+        let board_max_off = (board_content_h - board_viewport).max(1.0);
+        let board_off = -f32::from(self.scroll.offset().y).clamp(0.0, board_max_off);
+        let board_thumb_top = board_off / board_max_off * (board_viewport - board_thumb_h);
+
+        let board = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .id("board")
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .on_scroll_wheel(cx.listener(|_this, _ev: &ScrollWheelEvent, _w, cx| {
+                        cx.notify();
+                    }))
+                    .children(rows),
+            )
+;
+
+        // --- keypad ---
+        let layout: Vec<Vec<(&'static str, KeyAction, bool)>> = vec![
+            vec![
+                ("C", KeyAction::Clear, false),
+                ("⌫", KeyAction::Back, false),
+                ("(", KeyAction::Push("("), false),
+                (")", KeyAction::Push(")"), false),
+            ],
+            vec![
+                ("7", KeyAction::Push("7"), false),
+                ("8", KeyAction::Push("8"), false),
+                ("9", KeyAction::Push("9"), false),
+                ("÷", KeyAction::Push("÷"), false),
+            ],
+            vec![
+                ("4", KeyAction::Push("4"), false),
+                ("5", KeyAction::Push("5"), false),
+                ("6", KeyAction::Push("6"), false),
+                ("×", KeyAction::Push("×"), false),
+            ],
+            vec![
+                ("1", KeyAction::Push("1"), false),
+                ("2", KeyAction::Push("2"), false),
+                ("3", KeyAction::Push("3"), false),
+                ("-", KeyAction::Push("-"), false),
+            ],
+            vec![
+                ("0", KeyAction::Push("0"), false),
+                (".", KeyAction::Push("."), false),
+                ("%", KeyAction::Push("%"), false),
+                ("+", KeyAction::Push("+"), false),
+            ],
+            vec![("=", KeyAction::Equals, true)],
+        ];
+
+        let mut keypad_rows: Vec<Div> = Vec::new();
+        for (ri, row) in layout.iter().enumerate() {
+            let mut buttons: Vec<Stateful<Div>> = Vec::new();
+            for (label, action, accent) in row {
+                let action = action.clone();
+                let btn = div()
+                    .id(SharedString::from(format!("key-{ri}-{label}")))
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_lg()
+                    .bg(if *accent {
+                        c_accent
+                    } else {
+                        c_btn
+                    })
+                    .text_color(if *accent {
+                        rgb(0xffffff)
+                    } else {
+                        c_text
+                    })
+                    .border_1()
+                    .border_color(c_border)
+                    .hover(|s| {
+                        s.border_color(c_accent_hsla).shadow(vec![BoxShadow {
+                            color: Hsla {
+                                a: 0.35,
+                                ..c_accent_hsla
+                            },
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(12.0),
+                            spread_radius: px(0.0),
+                        }])
+                    })
+                    .active(|s| s.bg(c_accent_hover))
+                    .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                        this.apply(&action);
+                        cx.notify();
+                    }))
+                    .child(*label);
+                buttons.push(btn);
+            }
+            keypad_rows.push(div().flex().flex_1().w_full().gap_2().children(buttons));
+        }
+
+        let keypad = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap_2()
+            .children(keypad_rows);
+
+        // --- converter mini keypad (mouse entry for the amount) ---
+        let conv_layout: Vec<Vec<(&'static str, KeyAction)>> = vec![
+            vec![
+                ("7", KeyAction::Push("7")),
+                ("8", KeyAction::Push("8")),
+                ("9", KeyAction::Push("9")),
+            ],
+            vec![
+                ("4", KeyAction::Push("4")),
+                ("5", KeyAction::Push("5")),
+                ("6", KeyAction::Push("6")),
+            ],
+            vec![
+                ("1", KeyAction::Push("1")),
+                ("2", KeyAction::Push("2")),
+                ("3", KeyAction::Push("3")),
+            ],
+            vec![
+                (".", KeyAction::Push(".")),
+                ("0", KeyAction::Push("0")),
+                ("⌫", KeyAction::Back),
+            ],
+            vec![("C", KeyAction::Clear), ("%", KeyAction::Push("%"))],
+        ];
+        let mut conv_keypad_rows: Vec<Div> = Vec::new();
+        for (ri, row) in conv_layout.iter().enumerate() {
+            let mut buttons: Vec<Stateful<Div>> = Vec::new();
+            for (label, action) in row {
+                let action = action.clone();
+                let is_action = matches!(action, KeyAction::Back | KeyAction::Clear);
+                buttons.push(
+                    div()
+                        .id(SharedString::from(format!("convkey-{ri}-{label}")))
+                        .flex_1()
+                        .h(px(32.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_color(if is_action {
+                            c_sub
+                        } else {
+                            c_text
+                        })
+                        .bg(c_btn)
+                        .border_1()
+                        .border_color(c_border)
+                        .hover(|s| {
+                            s.border_color(c_accent_hsla).shadow(vec![BoxShadow {
+                                color: Hsla {
+                                    a: 0.35,
+                                    ..c_accent_hsla
+                                },
+                                offset: point(px(0.0), px(0.0)),
+                                blur_radius: px(12.0),
+                                spread_radius: px(0.0),
+                            }])
+                        })
+                        .active(|s| s.bg(c_accent_hover))
+                        .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                            this.apply_conv(&action);
+                            cx.notify();
+                        }))
+                        .child(*label),
+                );
+            }
+            conv_keypad_rows.push(div().flex().w_full().gap_1().children(buttons));
+        }
+        let conv_keypad = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap_1()
+            .h(px(184.0))
+            .children(conv_keypad_rows);
+
+        let conv_display = if self.conv_expr.is_empty() {
+            "0".to_string()
+        } else {
+            self.conv_expr.clone()
+        };
+        let calc_display = if self.calc_expr.is_empty() {
+            "0".to_string()
+        } else {
+            self.calc_expr.clone()
+        };
+
+        // --- tab bar ---
+        let mut tab_buttons: Vec<Stateful<Div>> = Vec::new();
+        for (label, tab) in [("Converter", Tab::Converter), ("Calculator", Tab::Calculator)] {
+            let active = self.page == Page::Tabs && self.tab == tab;
+            let btn = div()
+                .id(SharedString::from(format!("tab-{label}")))
+                .px_3()
+                .py(px(6.0))
+                .rounded_md()
+                .cursor_pointer()
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(if active {
+                    c_accent
+                } else {
+                    c_btn
+                })
+                .text_color(if active { rgb(0xffffff) } else { c_text })
+                .hover(|s| s.bg(c_hover))
+                .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                    this.tab = tab;
+                    this.page = Page::Tabs;
+                    this.close_picker(cx);
+                    this.picker_mounted = false;
+                    this.save_settings();
+                    cx.notify();
+                }))
+                .child(label);
+            tab_buttons.push(btn);
+        }
+
+        let info_btn = div()
+            .id("btn-about")
+            .w(px(34.0))
+            .h(px(34.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if self.page == Page::About {
+                rgb(0xffffff)
+            } else {
+                c_text
+            })
+            .bg(if self.page == Page::About {
+                c_accent
+            } else {
+                c_btn
+            })
+            .hover(|s| s.bg(c_hover))
+            .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
+                this.page = Page::About;
+                this.show_picker = false;
+                this.picker_mounted = false;
+                cx.notify();
+            }))
+            .child("i");
+
+        let gear_btn = div()
+            .id("btn-settings")
+            .w(px(34.0))
+            .h(px(34.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .text_color(if self.page == Page::Settings {
+                rgb(0xffffff)
+            } else {
+                c_text
+            })
+            .bg(if self.page == Page::Settings {
+                c_accent
+            } else {
+                c_btn
+            })
+            .hover(|s| s.bg(c_hover))
+            .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
+                this.page = Page::Settings;
+                this.show_picker = false;
+                this.picker_mounted = false;
+                cx.notify();
+            }))
+            .child(div().child("⚙"));
+
+        let tabbar = div()
+            .flex()
+             
+            .w_full()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1())
+            .child(div().flex().gap_2().children(tab_buttons))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .justify_end()
+                    .gap_2()
+                    .child(info_btn)
+                    .child(gear_btn),
+            );
+
+        // --- settings rows ---
+        let mut settings_rows: Vec<Div> = Vec::new();
+        {
+            let row = div()
+                .flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .rounded_md()
+                .bg(c_panel)
+                .p_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().child("Theme"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(c_sub)
+                                .child("System follows the Windows appearance"),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("set-theme")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .bg(c_accent)
+                        .text_color(rgb(0xffffff))
+                        .hover(|s| s.bg(c_accent_hover))
+                        .on_click(cx.listener(|this, _ev: &ClickEvent, w, cx| {
+                            let idx = ThemeMode::ALL
+                                .iter()
+                                .position(|t| *t == this.theme)
+                                .unwrap_or(0);
+                            this.theme = ThemeMode::ALL[(idx + 1) % ThemeMode::ALL.len()];
+                            let d = match this.theme {
+                                ThemeMode::Dark => true,
+                                ThemeMode::Light => false,
+                                ThemeMode::System => this.system_dark,
+                            };
+                            set_dark_titlebar(w, d);
+                            this.save_settings();
+                            cx.notify();
+                        }))
+                        .child(match self.theme {
+                            ThemeMode::System => "System",
+                            ThemeMode::Dark => "Dark",
+                            ThemeMode::Light => "Light",
+                        }),
+                );
+            settings_rows.push(row);
+        }
+        {
+            let row = div()
+                .flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .rounded_md()
+                .bg(c_panel)
+                .p_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().child("Accent color"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(c_sub)
+                                .child("Selection and primary buttons"),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("set-accent")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .bg(c_accent)
+                        .text_color(rgb(0xffffff))
+                        .hover(|s| s.bg(c_accent_hover))
+                        .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
+                            let idx = Accent::ALL
+                                .iter()
+                                .position(|a| *a == this.accent)
+                                .unwrap_or(0);
+                            this.accent = Accent::ALL[(idx + 1) % Accent::ALL.len()];
+                            this.save_settings();
+                            cx.notify();
+                        }))
+                        .child(self.accent.label()),
+                );
+            settings_rows.push(row);
+        }
+        {
+            let row = div()
+                .flex()
+                 
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .rounded_md()
+                .bg(c_panel)
+                .p_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            div()
+                                 
+                                .child("Default base currency"),
+                        )
+                        .child(
+                            div()
+                                 
+                                .text_sm()
+                                .text_color(c_sub)
+                                .child("Or click a row on the Converter tab"),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("set-base")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .bg(c_accent)
+                        .text_color(rgb(0xffffff))
+                        .hover(|s| s.bg(c_accent_hover))
+                        .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
+                                                    if this.show_picker {
+                            this.close_picker(cx);
+                        } else {
+                            this.open_picker();
+                        }
+                            cx.notify();
+                        }))
+                        .child(format!("{} ▾", self.from)),
+                );
+            settings_rows.push(row);
+        }
+        for (key, label, sub, on) in [
+            (
+                "animations",
+                "Animations",
+                "Fade transitions between tabs and rows",
+                self.animations,
+            ),
+            (
+                "all",
+                "All currencies",
+                "Off shows only the pinned shortlist (majors + Middle East)",
+                self.show_all,
+            ),
+            (
+                "trim",
+                "Trim trailing zeros",
+                "Show 12.5 instead of 12.50",
+                self.trim_zeros,
+            ),
+            (
+                "window",
+                "Remember window",
+                "Reopen on the same tab and window position",
+                self.remember_window,
+            ),
+        ] {
+            let row = div()
+                .flex()
+                 
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .rounded_md()
+                .bg(c_panel)
+                .p_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div() .child(label))
+                        .child(
+                            div()
+                                 
+                                .text_sm()
+                                .text_color(c_sub)
+                                .child(sub),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("toggle-{key}")))
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .bg(if on { c_accent } else { c_btn })
+                        .text_color(if on { rgb(0xffffff) } else { c_text })
+                        .hover(|s| s.bg(c_accent_hover))
+                        .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                            match key {
+                                "animations" => this.animations = !this.animations,
+                                "all" => this.show_all = !this.show_all,
+                                "window" => this.remember_window = !this.remember_window,
+                                _ => this.trim_zeros = !this.trim_zeros,
+                            }
+                            this.save_settings();
+                            cx.notify();
+                        }))
+                        .child(if on { "ON" } else { "OFF" }),
+                );
+            settings_rows.push(row);
+        }
+
+        // --- currency picker rows (built per tab, anchored in that tab) ---
+        let make_picker_rows = |cx: &mut Context<Self>| -> Vec<Stateful<Div>> {
+            let mut picker_rows: Vec<Stateful<Div>> = Vec::with_capacity(RATES_PER_EUR.len());
+            for (code, rate) in RATES_PER_EUR {
+                let code: &'static str = code;
+                let is_base = self.from == code;
+                let region = region_for(code);
+                if self.picker_region != RegionFilter::All
+                    && region != self.picker_region.as_str()
+                {
+                    continue;
+                }
+                if !self.picker_query.is_empty()
+                    && !code.contains(&self.picker_query.to_ascii_uppercase())
+                    && !region
+                        .to_lowercase()
+                        .contains(&self.picker_query.to_lowercase())
+                {
+                    continue;
+                }
+                let fc_hsla: Hsla = flag_color(code).into();
+                let row = div()
+                    .id(SharedString::from(format!("picker-{code}")))
+                    .flex()
+                     
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .py(px(8.0))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(if is_base {
+                        c_row_sel
+                    } else {
+                        c_panel
+                    })
+                    .border_1()
+                    .border_color(c_border)
+                    .border_l_2()
+                    .border_color(if is_base {
+                        c_accent_hsla
+                    } else {
+                        c_border
+                    })
+                    .hover(move |s| {
+                        s.bg(c_hover).border_color(fc_hsla).shadow(vec![BoxShadow {
+                            color: Hsla {
+                                a: 0.45,
+                                ..fc_hsla
+                            },
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(12.0),
+                            spread_radius: px(0.0),
+                        }])
+                    })
+                    .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                        this.from = code.to_string();
+                        this.conv_gen = this.conv_gen.wrapping_add(1);
+                        this.close_picker(cx);
+                        this.save_settings();
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .w(px(26.0))
+                            .h(px(19.0))
+                            .rounded_sm()
+                            .overflow_hidden()
+                            .bg(c_panel2)
+                            .border_1()
+                            .border_color(c_border)
+                            .child(
+                                img(SharedString::from(format!("flags/{code}.png")))
+                                    .w_full()
+                                    .h_full()
+                                    .object_fit(ObjectFit::Cover),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .ml_2()
+                            .font_weight(if is_base {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(c_text)
+                            .child(code.to_string()),
+                    )
+                    .child(
+                        div()
+                            .ml_1()
+                            .text_sm()
+                            .text_color(c_sub)
+                            .child(currency_symbol(code)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(c_sub)
+                            .child(format_result(*rate)),
+                    );
+                picker_rows.push(row);
+            }
+            picker_rows
+        };
+
+        let anim = self.animations;
+
+        let picker_opening = self.show_picker;
+
+        // --- picker region chips ---
+        let mut chips: Vec<Stateful<Div>> = Vec::new();
+        for region in RegionFilter::ALL {
+            let active = self.picker_region == region;
+            chips.push(
+                div()
+                    .id(SharedString::from(format!(
+                        "picker-region-{}",
+                        region.as_str()
+                    )))
+                    .px_2()
+                    .py(px(4.0))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_sm()
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .bg(if active {
+                        c_accent
+                    } else {
+                        c_btn
+                    })
+                    .hover(|s| s.bg(c_hover))
+                    .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                        this.picker_region = region;
+                        cx.notify();
+                    }))
+                    .child(region.as_str()),
+            );
+        }
+
+        let effective_tab = if self.page == Page::Settings {
+            Tab::Settings
+        } else {
+            self.tab
+        };
+
+        let about_content = {
+            let mut about_rows: Vec<Div> = Vec::new();
+            for (k, v) in [
+                ("Version".to_string(), "0.1.0".to_string()),
+                (
+                    "Rates snapshot".to_string(),
+                    format!("{} · {} currencies", RATE_DATE, RATES_PER_EUR.len()),
+                ),
+            ] {
+                about_rows.push(
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .rounded_md()
+                        .bg(c_panel)
+                        .p_3()
+                        .child(div().child(k))
+                        .child(div().text_color(c_sub).child(v)),
+                );
+            }
+            div()
+                .id("about-page")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap_2()
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("About"),
+                )
+                .child(
+                    div()
+                        .rounded_md()
+                        .bg(c_panel)
+                        .p_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(c_sub)
+                                .child(
+                                    "Offline calculator and currency converter for Windows. No account and no internet needed.",
+                                ),
+                        ),
+                )
+                .children(about_rows)
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .rounded_md()
+                        .bg(c_panel)
+                        .p_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(div().child("Updates"))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(c_sub)
+                                        .child(self.update_status.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("about-update")
+                                .px_3()
+                                .py(px(6.0))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xffffff))
+                                .bg(c_accent)
+                                .hover(|s| s.bg(c_accent_hover))
+                                .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
+                                    if this.update_tag.is_some() {
+                                        cx.open_url(
+                                            "https://github.com/El3ubid/fxcalc/releases/latest",
+                                        );
+                                        return;
+                                    }
+                                    if this.update_status == "Checking…" {
+                                        return;
+                                    }
+                                    this.update_status = "Checking…".to_string();
+                                    cx.notify();
+                                    this.spawn_update_check(cx);
+                                }))
+                                .child(
+                                    if self.update_status == "Checking…" {
+                                        "Checking…"
+                                    } else if self.update_tag.is_some() {
+                                        "Download"
+                                    } else {
+                                        "Check"
+                                    },
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("about-github")
+                        .flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .rounded_md()
+                        .bg(c_panel)
+                        .p_3()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c_hover))
+                        .on_click(cx.listener(|_this, _ev: &ClickEvent, _w, cx| {
+                            cx.open_url("https://github.com/El3ubid/fxcalc");
+                        }))
+                        .child(div().child("GitHub"))
+                        .child(
+                            div()
+                                .text_color(c_accent_text)
+                                .child("github.com/El3ubid/fxcalc ↗"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(c_sub)
+                        .child("Built with Rust + GPUI · Rates: ExchangeRate-API snapshot"),
+                )
+        };
+
+        let content = match effective_tab {
+            Tab::Converter => {
+                let picker_rows = make_picker_rows(cx);
+                let picker_count = picker_rows.len() as f32;
+                let picker_viewport = 198.0;
+                let picker_content_h = picker_count * 39.0;
+                let picker_thumb_h = if picker_content_h <= picker_viewport {
+                    picker_viewport
+                } else {
+                    (picker_viewport * picker_viewport / picker_content_h)
+                        .clamp(24.0, picker_viewport)
+                };
+                let picker_max_off = (picker_content_h - picker_viewport).max(1.0);
+                let picker_off =
+                    -f32::from(self.picker_scroll.offset().y).clamp(0.0, picker_max_off);
+                let picker_thumb_top =
+                    picker_off / picker_max_off * (picker_viewport - picker_thumb_h);
+                div()
+                    .id("converter-tab")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .gap_1()
+                            .rounded_lg()
+                            .bg(c_panel)
+                            .p_3()
+                            .child(
+                                div()
+                                    .flex()
+                                     
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .id("from-btn")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(c_hover))
+                                            .on_click(cx.listener(
+                                                |this, _ev: &ClickEvent, _w, cx| {
+                                                                            if this.show_picker {
+                            this.close_picker(cx);
+                        } else {
+                            this.open_picker();
+                        }
+                                                    cx.notify();
+                                                },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_lg()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(c_accent_text)
+                                                    .child(format!("{} ▾", self.from)),
+                                            ),
+                                    )
+                             )
+                            .child(
+                                div()
+                                    .text_3xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(conv_display)
+                                    .with_animation(
+                                        SharedString::from(format!(
+                                            "conv-eq-{}",
+                                            self.conv_gen
+                                        )),
+                                        Animation::new(Duration::from_millis(180))
+                                            .with_easing(ease_out_quint()),
+                                        move |div, progress| {
+                                            div.opacity(if anim { progress } else { 1.0 })
+                                        },
+                                    ),
+                            ),
+                    )
+                    .child(conv_keypad)
+                    .child(board)
+                    .when(self.picker_mounted, |this| {
+                        this.child(
+                            div()
+                                .id("picker-catcher-converter")
+                                .absolute()
+                                .top(px(104.0))
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .bg(hsla(0.0, 0.0, 0.0, 0.0))
+                                .on_mouse_down(MouseButton::Left, cx.listener(
+                                    |this, _ev: &MouseDownEvent, _w, cx| {
+                                        this.close_picker(cx);
+                                        cx.notify();
+                                    },
+                                )),
+                        )
+                    })
+                    .when(self.picker_mounted, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .occlude()
+                                .top(px(12.0))
+                                .left(px(88.0))
+                                .w(px(240.0))
+                                .h(px(320.0))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .rounded_md()
+                                .bg(c_panel2)
+                                .border_1()
+                                .border_color(c_border)
+                                .shadow_lg()
+                                .p_2()
+                                /* menu is only the scrolling list */
+                                .child(
+                                    div()
+                                        .id("picker-scroll-converter")
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .gap_1()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.picker_scroll)
+                                        .on_scroll_wheel(cx.listener(
+                                            |_this, _ev: &ScrollWheelEvent, _w, cx| {
+                                                cx.notify();
+                                            },
+                                        ))
+                                        .child(
+                                            div()
+                                                .id("picker-search")
+                                                .w_full()
+                                                .rounded_md()
+                                                .bg(c_panel)
+                                                .border_1()
+                                                .border_color(c_accent_hsla)
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(
+                                                    |_this, _ev: &ClickEvent, _w, cx| {
+                                                        cx.notify();
+                                                    },
+                                                ))
+                                                .px_3()
+                                                .py(px(7.0))
+                                                .text_sm()
+                                                .text_color(if self.picker_query.is_empty() {
+                                                    c_sub
+                                                } else {
+                                                    c_text
+                                                })
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(
+                                                            div().child(
+                                                                if self.picker_query.is_empty() {
+                                                                    "Search code or region…"
+                                                                        .to_string()
+                                                                } else {
+                                                                    self.picker_query.clone()
+                                                                },
+                                                            ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .w(px(3.0))
+                                                                .h(px(18.0))
+                                                                .bg(c_accent_text)
+                                                                .with_animation(
+                                                                    "picker-cursor-blink",
+                                                                    Animation::new(
+                                                                        Duration::from_millis(530),
+                                                                    )
+                                                                    .repeat(),
+                                                                    move |div, progress| {
+                                                                        div.opacity(
+                                                                            if anim
+                                                                                && progress >= 0.5
+                                                                            {
+                                                                                0.0
+                                                                            } else {
+                                                                                1.0
+                                                                            },
+                                                                        )
+                                                                    },
+                                                                ),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1()
+                                                .w_full()
+                                                .children(chips),
+                                        )
+                                        .children(picker_rows),
+                                )
+ 
+ 
+                                .with_animation(
+                                    SharedString::from(format!(
+                                        "picker-converter-{}-{}",
+                                        if picker_opening { "in" } else { "out" },
+                                        self.picker_gen
+                                    )),
+                                    Animation::new(Duration::from_millis(180))
+                                        .with_easing(ease_out_quint()),
+                                    move |div, progress| {
+                                        let t = if !anim {
+                                            1.0
+                                        } else if picker_opening {
+                                            progress
+                                        } else {
+                                            1.0 - progress
+                                        };
+                                        div.opacity(t)
+                                    },
+                                ),
+                        )
+                    })
+            }
+            Tab::Calculator => div()
+                .id("calculator-tab")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap_2()
+                .child(
+                    div()
+                        .w_full()
+                        .rounded_lg()
+                        .bg(c_panel)
+                        .p_3()
+                        .child(
+                            div()
+                                .text_3xl()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(calc_display)
+                                .with_animation(
+                                    SharedString::from(format!(
+                                        "calc-eq-{}",
+                                        self.calc_gen
+                                    )),
+                                    Animation::new(Duration::from_millis(180))
+                                        .with_easing(ease_out_quint()),
+                                    move |div, progress| {
+                                        div.opacity(if anim { progress } else { 1.0 })
+                                    },
+                                ),
+                        ),
+                )
+                .child(keypad),
+            Tab::Settings => {
+                let picker_rows = make_picker_rows(cx);
+                let picker_count = picker_rows.len() as f32;
+                let picker_viewport = 198.0;
+                let picker_content_h = picker_count * 39.0;
+                let picker_thumb_h = if picker_content_h <= picker_viewport {
+                    picker_viewport
+                } else {
+                    (picker_viewport * picker_viewport / picker_content_h)
+                        .clamp(24.0, picker_viewport)
+                };
+                let picker_max_off = (picker_content_h - picker_viewport).max(1.0);
+                let picker_off =
+                    -f32::from(self.picker_scroll.offset().y).clamp(0.0, picker_max_off);
+                let picker_thumb_top =
+                    picker_off / picker_max_off * (picker_viewport - picker_thumb_h);
+                div()
+                    .id("settings-tab")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .child(
+                        div()
+                             
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Settings"),
+                    )
+                    .children(settings_rows)
+                    .when(self.picker_mounted, |this| {
+                        this.child(
+                            div()
+                                .id("picker-catcher-settings")
+                                .absolute()
+                                .top(px(248.0))
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .bg(hsla(0.0, 0.0, 0.0, 0.0))
+                                .on_mouse_down(MouseButton::Left, cx.listener(
+                                    |this, _ev: &MouseDownEvent, _w, cx| {
+                                        this.close_picker(cx);
+                                        cx.notify();
+                                    },
+                                )),
+                        )
+                    })
+                    .when(self.picker_mounted, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .occlude()
+                                .top(px(248.0))
+                                .right_0()
+                                .w(px(240.0))
+                                .h(px(320.0))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .rounded_md()
+                                .bg(c_panel2)
+                                .border_1()
+                                .border_color(c_border)
+                                .shadow_lg()
+                                .p_2()
+                                /* menu is only the scrolling list */
+                                .child(
+                                    div()
+                                        .id("picker-scroll-settings")
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .gap_1()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.picker_scroll)
+                                        .on_scroll_wheel(cx.listener(
+                                            |_this, _ev: &ScrollWheelEvent, _w, cx| {
+                                                cx.notify();
+                                            },
+                                        ))
+                                        .child(
+                                            div()
+                                                .id("picker-search")
+                                                .w_full()
+                                                .rounded_md()
+                                                .bg(c_panel)
+                                                .border_1()
+                                                .border_color(c_accent_hsla)
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(
+                                                    |_this, _ev: &ClickEvent, _w, cx| {
+                                                        cx.notify();
+                                                    },
+                                                ))
+                                                .px_3()
+                                                .py(px(7.0))
+                                                .text_sm()
+                                                .text_color(if self.picker_query.is_empty() {
+                                                    c_sub
+                                                } else {
+                                                    c_text
+                                                })
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(
+                                                            div().child(
+                                                                if self.picker_query.is_empty() {
+                                                                    "Search code or region…"
+                                                                        .to_string()
+                                                                } else {
+                                                                    self.picker_query.clone()
+                                                                },
+                                                            ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .w(px(3.0))
+                                                                .h(px(18.0))
+                                                                .bg(c_accent_text)
+                                                                .with_animation(
+                                                                    "picker-cursor-blink",
+                                                                    Animation::new(
+                                                                        Duration::from_millis(530),
+                                                                    )
+                                                                    .repeat(),
+                                                                    move |div, progress| {
+                                                                        div.opacity(
+                                                                            if anim
+                                                                                && progress >= 0.5
+                                                                            {
+                                                                                0.0
+                                                                            } else {
+                                                                                1.0
+                                                                            },
+                                                                        )
+                                                                    },
+                                                                ),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1()
+                                                .w_full()
+                                                .children(chips),
+                                        )
+                                        .children(picker_rows),
+                                )
+ 
+ 
+                                .with_animation(
+                                    SharedString::from(format!(
+                                        "picker-settings-{}-{}",
+                                        if picker_opening { "in" } else { "out" },
+                                        self.picker_gen
+                                    )),
+                                    Animation::new(Duration::from_millis(180))
+                                        .with_easing(ease_out_quint()),
+                                    move |div, progress| {
+                                        let t = if !anim {
+                                            1.0
+                                        } else if picker_opening {
+                                            progress
+                                        } else {
+                                            1.0 - progress
+                                        };
+                                        div.opacity(t)
+                                    },
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                             
+                            .text_sm()
+                            .text_color(c_sub)
+                            .child("Saved automatically on this PC."),
+                    )
+            }
+        };
+
+        let content = if self.page == Page::About {
+            about_content
+        } else {
+            content
+        };
+
+        let content = {
+            let tab_name = match self.page {
+                Page::About => "about",
+                _ => match effective_tab {
+                    Tab::Converter => "converter",
+                    Tab::Calculator => "calculator",
+                    Tab::Settings => "settings",
+                },
+            };
+            let anim = self.animations;
+            content.with_animation(
+                SharedString::from(format!("tab-content-{tab_name}")),
+                Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                move |div, progress| {
+                    let t = if anim { progress } else { 1.0 };
+                    div.opacity(t).mt(px((1.0 - t) * 3.0))
+                },
+            )
+        };
+
+        div()
+            .id("root")
+            .tab_index(0)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _w, cx| {
+                let key = event.keystroke.key.as_str();
+                match key {
+                    "tab" if event.keystroke.modifiers.control => {
+                        this.tab = match this.tab {
+                            Tab::Converter => Tab::Calculator,
+                            Tab::Calculator => Tab::Settings,
+                            Tab::Settings => Tab::Converter,
+                        };
+                        this.page = Page::Tabs;
+                        this.save_settings();
+                    }
+                    _ if this.show_picker => {
+                        match key {
+                            "escape" => this.close_picker(cx),
+                            "backspace" => {
+                                this.picker_query.pop();
+                            }
+                            "enter" | "kp_enter" => {
+                                if let Some((code, _)) =
+                                    RATES_PER_EUR.iter().find(|(code, _)| {
+                                        let region = region_for(code);
+                                        (this.picker_region == RegionFilter::All
+                                            || region == this.picker_region.as_str())
+                                            && (this.picker_query.is_empty()
+                                                || code.contains(
+                                                    &this.picker_query.to_ascii_uppercase(),
+                                                )
+                                                || region.to_lowercase().contains(
+                                                    &this.picker_query.to_lowercase(),
+                                                ))
+                                    })
+                                {
+                                    this.from = code.to_string();
+                                    this.save_settings();
+                                    this.close_picker(cx);
+                                }
+                            }
+                            _ => {
+                                let c = key.chars().next().unwrap_or('\0');
+                                if key.len() == 1 && c.is_ascii_alphanumeric() {
+                                    this.picker_query.push(c.to_ascii_uppercase());
+                                } else {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        // Converter amount and calculator expression are
+                        // separate: keys go to the active tab's input only.
+                        let target = match this.tab {
+                            Tab::Converter => &mut this.conv_expr,
+                            Tab::Calculator => &mut this.calc_expr,
+                            Tab::Settings => return,
+                        };
+                        match key {
+                            "backspace" => {
+                                target.pop();
+                            }
+                            "enter" | "kp_enter" | "=" => {
+                                let evaluated = eval_expression(&*target);
+                                if let Ok(v) = evaluated {
+                                    *target = format_result(v);
+                                    match this.tab {
+                                        Tab::Converter => {
+                                            this.conv_gen =
+                                                this.conv_gen.wrapping_add(1)
+                                        }
+                                        Tab::Calculator => {
+                                            this.calc_gen =
+                                                this.calc_gen.wrapping_add(1)
+                                        }
+                                        Tab::Settings => {}
+                                    }
+                                }
+                            }
+                            "escape" => target.clear(),
+                            _ => {
+                                let c = key.chars().next().unwrap_or('\0');
+                                if key.len() == 1
+                                    && (c.is_ascii_digit()
+                                        || matches!(
+                                            c,
+                                            '.' | '+' | '-' | '*' | '/' | '%' | '(' | ')'
+                                        ))
+                                {
+                                    State::push_key(target, key);
+                                } else {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if !this.show_picker {
+                        return;
+                    }
+                    let x = f32::from(event.position.x);
+                    let y = f32::from(event.position.y);
+                    let win_w = f32::from(window.bounds().size.width);
+                    let (px0, py0, px1, py1, bx0, by0, bx1, by1) = match this.page {
+                        Page::Settings => (
+                            win_w - 256.0,
+                            308.0,
+                            win_w - 4.0,
+                            628.0,
+                            win_w - 112.0,
+                            240.0,
+                            win_w - 28.0,
+                            304.0,
+                        ),
+                        _ => (104.0, 72.0, 348.0, 392.0, 28.0, 72.0, 104.0, 104.0),
+                    };
+                    let inside = |x0: f32, y0: f32, x1: f32, y1: f32| {
+                        x >= x0 && x <= x1 && y >= y0 && y <= y1
+                    };
+                    if inside(px0, py0, px1, py1) || inside(bx0, by0, bx1, by1) {
+                        return;
+                    }
+                    this.close_picker(cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _ev: &MouseUpEvent, _w, cx| {
+                    this.board_drag = None;
+                    this.picker_drag = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(
+                move |this, event: &MouseMoveEvent, _w, cx| {
+                    if let Some((start_y, start_off)) = this.board_drag {
+                        let dy = f32::from(event.position.y) - start_y;
+                        let ratio = if board_viewport > board_thumb_h {
+                            board_max_off / (board_viewport - board_thumb_h)
+                        } else {
+                            0.0
+                        };
+                        let new_off = (start_off + dy * ratio).clamp(0.0, board_max_off);
+                        this.scroll.set_offset(point(px(0.0), px(-new_off)));
+                        cx.notify();
+                    } else if let Some((start_y, start_off)) = this.picker_drag {
+                        let picker_viewport = 198.0;
+                        let picker_count = RATES_PER_EUR
+                            .iter()
+                            .filter(|(code, _)| {
+                                let region = region_for(code);
+                                (this.picker_region == RegionFilter::All
+                                    || region == this.picker_region.as_str())
+                                    && (this.picker_query.is_empty()
+                                        || code.contains(
+                                            &this.picker_query.to_ascii_uppercase(),
+                                        )
+                                        || region
+                                            .to_lowercase()
+                                            .contains(&this.picker_query.to_lowercase()))
+                            })
+                            .count() as f32;
+                        let picker_content_h = picker_count * 39.0;
+                        let picker_thumb_h = if picker_content_h <= picker_viewport {
+                            picker_viewport
+                        } else {
+                            (picker_viewport * picker_viewport / picker_content_h)
+                                .clamp(24.0, picker_viewport)
+                        };
+                        let picker_max_off = (picker_content_h - picker_viewport).max(1.0);
+                        let dy = f32::from(event.position.y) - start_y;
+                        let ratio = if picker_viewport > picker_thumb_h {
+                            picker_max_off / (picker_viewport - picker_thumb_h)
+                        } else {
+                            0.0
+                        };
+                        let new_off = (start_off + dy * ratio).clamp(0.0, picker_max_off);
+                        this.picker_scroll.set_offset(point(px(0.0), px(-new_off)));
+                        cx.notify();
+                    }
+                },
+            ))
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(c_bg)
+            .text_color(c_text)
+            .font_family("Segoe UI Variable")
+            .p_4()
+            .gap_3()
+            .child(tabbar)
+            .child(content)
+    }
+}
+
+impl State {
+    fn push_key(expr: &mut String, key: &str) {
+        match key {
+            "*" => expr.push('×'),
+            "/" => expr.push('÷'),
+            other => expr.push_str(other),
+        }
+    }
+}
+
+/// Ask DWM to render the native title bar in dark mode (attribute 20 =
+/// DWMWA_USE_IMMERSIVE_DARK_MODE), keeping the standard caption buttons.
+/// GPUI 0.2.2 does not expose its HWND, so find our own window by PID.
+#[cfg(windows)]
+fn set_dark_titlebar(_window: &mut Window, dark: bool) {
+    use std::ffi::c_void;
+
+    #[link(name = "dwmapi")]
+    unsafe extern "C" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut c_void,
+            attr: u32,
+            pv_attr_value: *const c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    type EnumProc = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
+
+    #[link(name = "user32")]
+    unsafe extern "C" {
+        fn EnumWindows(callback: Option<EnumProc>, lparam: *mut c_void) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn GetCurrentProcessId() -> u32;
+    }
+
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    struct CbParam {
+        pid: u32,
+        dark: i32,
+    }
+
+    unsafe extern "C" fn enum_cb(hwnd: *mut c_void, lparam: *mut c_void) -> i32 {
+        let param = unsafe { *(lparam as *const CbParam) };
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        if pid == param.pid {
+            let dark: i32 = param.dark;
+            unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    20,
+                    &dark as *const i32 as *const c_void,
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+            return 0; // stop enumerating
+        }
+        1
+    }
+
+    let param = CbParam {
+        pid: unsafe { GetCurrentProcessId() },
+        dark: if dark { 1 } else { 0 },
+    };
+    unsafe {
+        EnumWindows(Some(enum_cb), &param as *const CbParam as *mut c_void);
+    }
+}
+
+fn system_is_dark() -> bool {
+    let out = std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "/v",
+            "AppsUseLightTheme",
+        ])
+        .output();
+    match out {
+        Ok(o) => !String::from_utf8_lossy(&o.stdout).contains("0x1"),
+        Err(_) => true,
+    }
+}
+
+fn initial_dark() -> bool {
+    if let Some(path) = settings_path() {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            for line in text.lines() {
+                if let Some((k, v)) = line.split_once('=') {
+                    if k == "theme" {
+                        return match v.trim() {
+                            "light" => false,
+                            "dark" => true,
+                            _ => system_is_dark(),
+                        };
+                    }
+                }
+            }
+        }
+    }
+    system_is_dark()
+}
+
+fn persisted_bounds() -> Option<Bounds<Pixels>> {
+    let path = settings_path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let get = |k: &str| -> Option<String> {
+        text.lines().find_map(|l| {
+            let (kk, vv) = l.split_once('=')?;
+            (kk == k).then(|| vv.trim().to_string())
+        })
+    };
+    if get("remember").as_deref() == Some("false") {
+        return None;
+    }
+    let parse = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok());
+    let (x, y, w, h) = (parse("win_x")?, parse("win_y")?, parse("win_w")?, parse("win_h")?);
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    Some(Bounds {
+        origin: point(px(x), px(y)),
+        size: size(px(w), px(h)),
+    })
+}
+
+struct EmbeddedAssets;
+
+impl gpui::AssetSource for EmbeddedAssets {
+    fn load(
+        &self,
+        path: &str,
+    ) -> anyhow::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        let code = path
+            .strip_prefix("flags/")
+            .and_then(|p| p.strip_suffix(".png"));
+        let bytes = code.and_then(flags::embedded_flag);
+        Ok(bytes.map(std::borrow::Cow::Borrowed))
+    }
+
+    fn list(&self, _path: &str) -> anyhow::Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
+fn latest_tag(json: &str) -> Option<String> {
+    let idx = json.find("\"tag_name\"")?;
+    let rest = &json[idx..];
+    let start = rest.find(':')? + 1;
+    let rest = rest[start..].trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn version_tuple(v: &str) -> (u64, u64, u64) {
+    let v = v.trim().trim_start_matches('v');
+    let mut parts = v.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+fn check_latest_release() -> (String, Option<String>) {
+    let failed = || ("Couldn't check for updates".to_string(), None);
+    let out = std::process::Command::new("curl.exe")
+        .args([
+            "-sf",
+            "-A",
+            "FXCalc",
+            "--max-time",
+            "10",
+            "https://api.github.com/repos/El3ubid/fxcalc/releases/latest",
+        ])
+        .output();
+    let Ok(out) = out else { return failed() };
+    if !out.status.success() {
+        return failed();
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(tag) = latest_tag(&text) else {
+        return failed();
+    };
+    if version_tuple(&tag) > version_tuple(env!("CARGO_PKG_VERSION")) {
+        (format!("{tag} available"), Some(tag))
+    } else {
+        (
+            format!("You're on the latest ({})", env!("CARGO_PKG_VERSION")),
+            None,
+        )
+    }
+}
+
+fn main() {
+    Application::new().with_assets(EmbeddedAssets).run(|cx: &mut App| {
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(
+                persisted_bounds()
+                    .unwrap_or_else(|| Bounds::centered(None, size(px(480.0), px(720.0)), cx)),
+            )),
+            window_min_size: Some(size(px(420.0), px(560.0))),
+            titlebar: Some(TitlebarOptions {
+                title: Some(SharedString::from("FXCalc")),
+                appears_transparent: false,
+                traffic_light_position: None,
+            }),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            #[cfg(windows)]
+            set_dark_titlebar(window, initial_dark());
+            cx.new(|_cx| State::new())
+        })
+        .expect("failed to open main window");
+    });
+}
