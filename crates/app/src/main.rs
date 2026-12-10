@@ -192,12 +192,22 @@ fn read_settings_text() -> Option<String> {
 }
 
 fn settings_path() -> Option<std::path::PathBuf> {
-    std::env::var_os("APPDATA").map(|p| {
-        let mut d = std::path::PathBuf::from(p);
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let mut d = std::path::PathBuf::from(appdata);
         d.push("FXCalc");
         d.push("settings.txt");
-        d
-    })
+        return Some(d);
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| {
+                let mut d = std::path::PathBuf::from(h);
+                d.push(".config");
+                d
+            })
+        })?;
+    Some(config.join("fxcalc").join("settings.txt"))
 }
 
 impl State {
@@ -870,7 +880,21 @@ impl Render for State {
                     c_btn
                 })
                 .text_color(if active { rgb(0xffffff) } else { c_text })
-                .hover(|s| s.bg(c_hover))
+                .border_1()
+                .border_color(c_border)
+                .hover(move |s| {
+                    s.bg(if active { c_accent_hover } else { c_hover })
+                        .border_color(c_accent_hsla)
+                        .shadow(vec![BoxShadow {
+                            color: Hsla {
+                                a: 0.35,
+                                ..c_accent_hsla
+                            },
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(12.0),
+                            spread_radius: px(0.0),
+                        }])
+                })
                 .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
                     this.tab = tab;
                     this.page = Page::Tabs;
@@ -882,6 +906,9 @@ impl Render for State {
                 .child(label);
             tab_buttons.push(btn);
         }
+
+        let info_active = self.page == Page::About || self.update_tag.is_some();
+        let gear_active = self.page == Page::Settings;
 
         let info_btn = div()
             .id("btn-about")
@@ -898,12 +925,30 @@ impl Render for State {
             } else {
                 c_text
             })
-            .bg(if self.page == Page::About || self.update_tag.is_some() {
+            .bg(if info_active {
                 c_accent
             } else {
                 c_btn
             })
-            .hover(|s| s.bg(c_hover))
+            .border_1()
+            .border_color(c_border)
+            .hover(move |s| {
+                s.bg(if info_active {
+                    c_accent_hover
+                } else {
+                    c_hover
+                })
+                .border_color(c_accent_hsla)
+                .shadow(vec![BoxShadow {
+                    color: Hsla {
+                        a: 0.35,
+                        ..c_accent_hsla
+                    },
+                    offset: point(px(0.0), px(0.0)),
+                    blur_radius: px(12.0),
+                    spread_radius: px(0.0),
+                }])
+            })
             .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                 this.page = Page::About;
                 this.show_picker = false;
@@ -926,12 +971,30 @@ impl Render for State {
             } else {
                 c_text
             })
-            .bg(if self.page == Page::Settings {
+            .bg(if gear_active {
                 c_accent
             } else {
                 c_btn
             })
-            .hover(|s| s.bg(c_hover))
+            .border_1()
+            .border_color(c_border)
+            .hover(move |s| {
+                s.bg(if gear_active {
+                    c_accent_hover
+                } else {
+                    c_hover
+                })
+                .border_color(c_accent_hsla)
+                .shadow(vec![BoxShadow {
+                    color: Hsla {
+                        a: 0.35,
+                        ..c_accent_hsla
+                    },
+                    offset: point(px(0.0), px(0.0)),
+                    blur_radius: px(12.0),
+                    spread_radius: px(0.0),
+                }])
+            })
             .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                 this.page = Page::Settings;
                 this.show_picker = false;
@@ -1412,7 +1475,7 @@ impl Render for State {
                                 .text_sm()
                                 .text_color(c_sub)
                                 .child(
-                                    "Offline calculator and currency converter for Windows. No account and no internet needed.",
+                                    "Offline calculator and currency converter for Windows and Linux. No account and no internet needed.",
                                 ),
                         ),
                 )
@@ -2423,9 +2486,19 @@ fn run_curl(args: &[&str]) -> bool {
 fn download_update(tag: &str) -> Result<String, String> {
     use sha2::{Digest, Sha256};
 
-    let dest = std::env::temp_dir().join("fxcalc-update.exe");
+    #[cfg(windows)]
+    let asset = "fxcalc.exe";
+    #[cfg(not(windows))]
+    let asset = "fxcalc-linux-x64.tar.gz";
+
+    let dest_name = if cfg!(windows) {
+        "fxcalc-update.exe"
+    } else {
+        "fxcalc-update.tar.gz"
+    };
+    let dest = std::env::temp_dir().join(dest_name);
     let exe_url = format!(
-        "https://github.com/El3ubid/fxcalc/releases/download/{tag}/fxcalc.exe"
+        "https://github.com/El3ubid/fxcalc/releases/download/{tag}/{asset}"
     );
     if !run_curl(&[
         "-sfL",
@@ -2455,10 +2528,14 @@ fn download_update(tag: &str) -> Result<String, String> {
     let sums = std::fs::read_to_string(&sums_path)
         .map_err(|_| "Checksum download failed".to_string())?;
     let expected = sums
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+        .lines()
+        .find_map(|l| {
+            let mut parts = l.split_whitespace();
+            let hash = parts.next()?;
+            let name = parts.next()?;
+            (name == asset).then(|| hash.to_ascii_lowercase())
+        })
+        .ok_or_else(|| "Checksum entry missing".to_string())?;
 
     let bytes = std::fs::read(&dest).map_err(|_| "Download failed".to_string())?;
     let mut hasher = Sha256::new();
@@ -2471,29 +2548,65 @@ fn download_update(tag: &str) -> Result<String, String> {
     if actual != expected {
         return Err("Checksum mismatch — update aborted".to_string());
     }
-    Ok(dest.to_string_lossy().into_owned())
+
+    if cfg!(windows) {
+        Ok(dest.to_string_lossy().into_owned())
+    } else {
+        let out_dir = std::env::temp_dir().join("fxcalc-update-unpack");
+        let _ = std::fs::remove_dir_all(&out_dir);
+        std::fs::create_dir_all(&out_dir)
+            .map_err(|_| "Update unpack failed".to_string())?;
+        let ok = std::process::Command::new("tar")
+            .args([
+                "-xzf",
+                &dest.to_string_lossy(),
+                "-C",
+                &out_dir.to_string_lossy(),
+            ])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            return Err("Update unpack failed".to_string());
+        }
+        Ok(out_dir.join("fxcalc").to_string_lossy().into_owned())
+    }
 }
 
 fn install_update_and_restart(downloaded: &str) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let bat = std::env::temp_dir().join("fxcalc-update.bat");
-    let content = format!(
-        "@echo off\r\nping 127.0.0.1 -n 3 >nul\r\nmove /y \"{downloaded}\" \"{}\"\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
-        exe.display(),
-        exe.display()
-    );
-    if std::fs::write(&bat, content).is_err() {
-        return;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd.exe")
-            .args(["/c", &bat.to_string_lossy()])
-            .creation_flags(0x0800_0000)
-            .spawn();
+    if cfg!(windows) {
+        let bat = std::env::temp_dir().join("fxcalc-update.bat");
+        let content = format!(
+            "@echo off\r\nping 127.0.0.1 -n 3 >nul\r\nmove /y \"{downloaded}\" \"{}\"\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+            exe.display(),
+            exe.display()
+        );
+        if std::fs::write(&bat, content).is_err() {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("cmd.exe")
+                .args(["/c", &bat.to_string_lossy()])
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+    } else {
+        let sh = std::env::temp_dir().join("fxcalc-update.sh");
+        let content = format!(
+            "#!/bin/sh\nsleep 2\nmv -f \"{downloaded}\" \"{}\"\nchmod +x \"{}\"\nnohup \"{}\" >/dev/null 2>&1 &\n",
+            exe.display(),
+            exe.display(),
+            exe.display()
+        );
+        if std::fs::write(&sh, content).is_err() {
+            return;
+        }
+        let _ = std::process::Command::new("sh").arg(&sh).spawn();
     }
 }
 

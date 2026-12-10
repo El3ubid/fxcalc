@@ -28,18 +28,21 @@ No account, no API key, no internet needed — exchange rates are bundled.
 
 ## Run
 
-Download `fxcalc.exe` from Releases and run it — no installer needed.
+Download `fxcalc.exe` (Windows) or `fxcalc-linux-x64.tar.gz` (Linux — extract and run `./fxcalc`) from Releases — no installer needed.
 The exe is unsigned, so SmartScreen may warn: **More info → Run anyway**.
 Typing digits/operators goes to the active tab, `Enter` evaluates, `Esc`
 clears (or closes the currency menu).
 
 ## Build
 
-Requires Rust (MSVC toolchain on Windows) and Visual Studio Build Tools.
+Requires Rust (MSVC toolchain on Windows with Visual Studio Build Tools;
+on Linux a stable toolchain plus Wayland/XkbCommon/FontConfig dev
+libraries).
 
 ```powershell
 cargo build --release
-# binary: target\release\fxcalc.exe
+# Windows binary: target\release\fxcalc.exe
+# Linux binary:   target\release\fxcalc
 ```
 
 ## Test
