@@ -1928,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "fxcalc"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "fxcalc-core",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "fxcalc-core"
-version = "0.1.8"
+version = "0.1.9"
 
 [[package]]
 name = "generic-array"

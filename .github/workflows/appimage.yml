@@ -6,7 +6,7 @@ on:
       tag:
         description: "Release tag to attach the AppImage to"
         required: true
-        default: "v0.1.5"
+        default: "v0.1.9"
 
 permissions:
   contents: write
@@ -47,6 +47,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           ARCH: x86_64
+          LDAI_UPDATE_INFORMATION: "gh-releases-zsync|El3ubid|fxcalc|latest|fxcalc-x86_64.AppImage.zsync"
         run: |
           wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
           wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage
@@ -56,11 +57,14 @@ jobs:
           ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run --appdir AppDir --output appimage --exclude-library=libxkbcommon.so.0 --exclude-library=libxkbcommon-x11.so.0 --exclude-library=libxcb-xkb.so.1 --exclude-library=libXau.so.6 --exclude-library=libXdmcp.so.6
           generated=$(find . -maxdepth 1 -name '*.AppImage' ! -name 'linuxdeploy*' | head -n 1)
           echo "Generated AppImage: $generated"
+          test -f "${generated}.zsync" || { echo "ERROR: .zsync file was not generated"; exit 1; }
           mv "$generated" fxcalc-x86_64.AppImage
-          ls -lh fxcalc-x86_64.AppImage
+          mv "${generated}.zsync" fxcalc-x86_64.AppImage.zsync
+          ls -lh fxcalc-x86_64.AppImage fxcalc-x86_64.AppImage.zsync
       - name: Reject x86-64-v3 libraries
         run: |
           sudo apt-get install -y binutils
+          strings fxcalc-x86_64.AppImage | grep -Fq 'gh-releases-zsync|El3ubid|fxcalc|latest|fxcalc-x86_64.AppImage.zsync' || { echo "ERROR: update information not embedded in AppImage"; exit 1; }
           ./fxcalc-x86_64.AppImage --appimage-extract >/dev/null
           echo "Bundled libraries:"
           find squashfs-root/usr/lib -name '*.so*' 2>/dev/null || echo "(none)"
@@ -81,4 +85,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          files: fxcalc-x86_64.AppImage
+          files: |
+            fxcalc-x86_64.AppImage
+            fxcalc-x86_64.AppImage.zsync

@@ -160,6 +160,8 @@ struct State {
     picker_mounted: bool,
     picker_gen: u32,
     picker_scroll: ScrollHandle,
+    settings_scroll: ScrollHandle,
+    about_scroll: ScrollHandle,
     picker_query: String,
     picker_region: RegionFilter,
     remember_window: bool,
@@ -222,6 +224,10 @@ fn rate_date_label() -> String {
 
 /// Short user-facing release notes shown on the About page, newest first.
 const CHANGELOG: &[(&str, &str)] = &[
+    (
+        "v0.1.9",
+        "Linux: resizable window and scrollable Settings; AppImage delta updates",
+    ),
     ("v0.1.8", "Fix: brief console flash on startup"),
     (
         "v0.1.7",
@@ -271,6 +277,8 @@ impl State {
             picker_mounted: false,
             picker_gen: 0,
             picker_scroll: ScrollHandle::new(),
+            settings_scroll: ScrollHandle::new(),
+            about_scroll: ScrollHandle::new(),
             picker_query: String::new(),
             picker_region: RegionFilter::All,
             remember_window: true,
@@ -1652,6 +1660,8 @@ impl Render for State {
                 .flex_1()
                 .min_h_0()
                 .gap_2()
+                .overflow_y_scroll()
+                .track_scroll(&self.about_scroll)
                 .child(
                     div()
                         .text_lg()
@@ -2115,7 +2125,18 @@ impl Render for State {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Settings"),
                     )
-                    .children(settings_rows)
+                    .child(
+                        div()
+                            .id("settings-scroll")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .gap_2()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.settings_scroll)
+                            .children(settings_rows),
+                    )
                     .child(
                         div()
                             .flex()
@@ -2556,6 +2577,7 @@ impl Render for State {
             ))
             .flex()
             .flex_col()
+            .relative()
             .size_full()
             .bg(c_bg)
             .text_color(c_text)
@@ -2568,6 +2590,114 @@ impl Render for State {
             .children(titlebar)
             .child(tabbar)
             .child(content)
+            .when(csd, |this| {
+                // Client-side decorations: the compositor draws no frame to
+                // grab, so invisible edge/corner strips handle resizing.
+                this.child(
+                    div()
+                        .id("rz-left")
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(7.0))
+                        .cursor_ew_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_resize(ResizeEdge::Left);
+                        }),
+                )
+                .child(
+                    div()
+                        .id("rz-right")
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(7.0))
+                        .cursor_ew_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_resize(ResizeEdge::Right);
+                        }),
+                )
+                .child(
+                    div()
+                        .id("rz-top")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(7.0))
+                        .cursor_ns_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_resize(ResizeEdge::Top);
+                        }),
+                )
+                .child(
+                    div()
+                        .id("rz-bottom")
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(7.0))
+                        .cursor_ns_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_resize(ResizeEdge::Bottom);
+                        }),
+                )
+                .child(
+                    div()
+                        .id("rz-tl")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .cursor_nwse_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_resize(ResizeEdge::TopLeft);
+                        }),
+                )
+                .child(
+                    div()
+                        .id("rz-tr")
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .cursor_nesw_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_resize(ResizeEdge::TopRight);
+                        }),
+                )
+                .child(
+                    div()
+                        .id("rz-bl")
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .cursor_nesw_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_resize(ResizeEdge::BottomLeft);
+                        }),
+                )
+                .child(
+                    div()
+                        .id("rz-br")
+                        .absolute()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .cursor_nwse_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_resize(ResizeEdge::BottomRight);
+                        }),
+                )
+            })
     }
 }
 
@@ -2811,16 +2941,33 @@ fn run_curl(args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// Path of the running AppImage file when launched from one ($APPIMAGE is
+/// set by the AppImage runtime); None for tarball/portable installs.
+fn running_appimage() -> Option<std::path::PathBuf> {
+    if cfg!(windows) {
+        None
+    } else {
+        std::env::var_os("APPIMAGE").map(std::path::PathBuf::from)
+    }
+}
+
 fn download_update(tag: &str) -> Result<String, String> {
     use sha2::{Digest, Sha256};
 
+    let appimage = running_appimage().is_some();
     #[cfg(windows)]
     let asset = "fxcalc.exe";
     #[cfg(not(windows))]
-    let asset = "fxcalc-linux-x64.tar.gz";
+    let asset = if appimage {
+        "fxcalc-x86_64.AppImage"
+    } else {
+        "fxcalc-linux-x64.tar.gz"
+    };
 
     let dest_name = if cfg!(windows) {
         "fxcalc-update.exe"
+    } else if appimage {
+        "fxcalc-update.AppImage"
     } else {
         "fxcalc-update.tar.gz"
     };
@@ -2877,7 +3024,7 @@ fn download_update(tag: &str) -> Result<String, String> {
         return Err("Checksum mismatch — update aborted".to_string());
     }
 
-    if cfg!(windows) {
+    if cfg!(windows) || appimage {
         Ok(dest.to_string_lossy().into_owned())
     } else {
         let out_dir = std::env::temp_dir().join("fxcalc-update-unpack");
@@ -2924,12 +3071,15 @@ fn install_update_and_restart(downloaded: &str) {
                 .spawn();
         }
     } else {
+        // Inside an AppImage, current_exe() points into the mount; the file
+        // to replace is the AppImage itself ($APPIMAGE).
+        let target = running_appimage().unwrap_or_else(|| exe.clone());
         let sh = std::env::temp_dir().join("fxcalc-update.sh");
         let content = format!(
             "#!/bin/sh\nsleep 2\nmv -f \"{downloaded}\" \"{}\"\nchmod +x \"{}\"\nnohup \"{}\" >/dev/null 2>&1 &\n",
-            exe.display(),
-            exe.display(),
-            exe.display()
+            target.display(),
+            target.display(),
+            target.display()
         );
         if std::fs::write(&sh, content).is_err() {
             return;
