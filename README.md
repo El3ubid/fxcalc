@@ -3,22 +3,25 @@
 An offline calculator with a currency converter, built in Rust with GPUI.
 No account, no API key, no internet needed — exchange rates are bundled.
 
-![RateCalc](assets/screenshot.png)
+![FXCalc](assets/screenshot.png)
 
 - **Converter tab:** amount entry (keyboard or mini keypad — independent
-  from the calculator), live board of all 166 bundled currencies (Middle
-  East listed up front); click a row or the base-currency button to change
-  the base. The picker has search (type a code or region name), region
-  filters (All / Middle East / Europe / Americas / Asia / Africa /
-  Oceania) that also filter the board, a scrollbar, fade in/out, and
-  click-outside to close.
+  from the calculator), live board of all 166 bundled currencies with
+  flags and symbols (Middle East listed up front); click a row or the
+  base-currency button to change the base. The picker has search (type a
+  code or region name), region filters (All / Middle East / Europe /
+  Americas / Asia / Africa / Oceania) that also filter the board, fade
+  in/out, and click-outside to close. Scrolling is by mouse wheel.
 - **Calculator tab:** keypad + keyboard, `+ − × ÷`, parentheses, percent,
   unary minus. `Ctrl+Tab` switches tabs.
-- **Settings (gear button, top-right):** default base currency, animations
-  toggle, all-currencies vs pinned shortlist, trim trailing zeros, and an
-  optional "Remember window" (reopens on the same tab and position).
-  Settings save to `%APPDATA%\RateCalc\settings.txt`.
-- **About (i button):** version, rates-snapshot info, and GitHub link.
+- **Settings (gear button, top-right):** theme (System/Dark/Light) and
+  accent color, default base currency, animations toggle, all-currencies
+  vs pinned shortlist, trim trailing zeros, and an optional "Remember
+  window" (reopens on the same tab and position). Settings save to
+  `%APPDATA%\FXCalc\settings.txt` (the old RateCalc folder is still read
+  as a fallback).
+- **About (i button):** version, rates-snapshot info, update check, and
+  GitHub link.
 - Rates: public exchange-rate snapshot dated **2026-12-10**, converted to
   units per EUR. Bundled for offline use and refreshed with each release —
   the About page shows the packaged snapshot date.
@@ -42,7 +45,7 @@ cargo build --release
 ## Test
 
 ```powershell
-cargo test -p ratecalc-core
+cargo test -p fxcalc-core
 ```
 
 ## Layout
