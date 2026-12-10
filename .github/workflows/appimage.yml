@@ -58,6 +58,25 @@ jobs:
           echo "Generated AppImage: $generated"
           mv "$generated" fxcalc-x86_64.AppImage
           ls -lh fxcalc-x86_64.AppImage
+      - name: Reject x86-64-v3 libraries
+        run: |
+          sudo apt-get install -y binutils
+          ./fxcalc-x86_64.AppImage --appimage-extract >/dev/null
+          echo "Bundled libraries:"
+          find squashfs-root/usr/lib -name '*.so*' 2>/dev/null || echo "(none)"
+          fail=0
+          for f in $(find squashfs-root/usr/lib -name '*.so*' 2>/dev/null); do
+            case "$f" in
+              *libxkbcommon*|*libxcb-xkb*|*libXau*|*libXdmcp*)
+                echo "System library must not be bundled: $f"; fail=1 ;;
+            esac
+            if readelf -n "$f" 2>/dev/null | grep -q 'amd64v3'; then
+              echo "x86-64-v3 library bundled: $f"; fail=1
+            elif objdump -d "$f" 2>/dev/null | grep -qE '\b(shlx|shrx|sarx|bzhi|pext|pdep)\b'; then
+              echo "BMI2 instructions in bundled library: $f"; fail=1
+            fi
+          done
+          exit $fail
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
