@@ -173,6 +173,7 @@ struct State {
     update_tag: Option<String>,
     update_started: bool,
     auto_update: bool,
+    custom_titlebar: bool,
 }
 
 fn read_settings_text() -> Option<String> {
@@ -241,6 +242,7 @@ impl State {
             update_tag: None,
             update_started: false,
             auto_update: false,
+            custom_titlebar: cfg!(target_os = "linux"),
         };
         state.load_settings();
         state
@@ -274,6 +276,7 @@ impl State {
                     "theme" => theme_str = Some(value.to_string()),
                     "accent" => accent_str = Some(value.to_string()),
                     "auto_update" => self.auto_update = value == "true",
+                    "titlebar" => self.custom_titlebar = value == "true",
                     _ => {}
                 }
             }
@@ -322,7 +325,7 @@ impl State {
             Tab::Settings => "settings",
         };
         let text = format!(
-            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nauto_update={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
+            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nauto_update={}\ntitlebar={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
             self.from,
             self.animations,
             self.show_all,
@@ -330,6 +333,7 @@ impl State {
             self.theme.as_str(),
             self.accent.as_str(),
             self.auto_update,
+            self.custom_titlebar,
             self.remember_window,
             tab_name,
             wx as i32,
@@ -521,6 +525,65 @@ impl Render for State {
         };
         let c_accent_hsla: Hsla = c_accent.into();
 
+        // Linux: rely on our own window controls. Some sessions (Wayland
+        // compositors that skip decorations, or a bare X session with no window
+        // manager) give the window no titlebar at all, so the app draws one.
+        let csd = cfg!(target_os = "linux") && self.custom_titlebar;
+        let titlebar = csd.then(|| {
+            let control = |id: &'static str, label: &'static str| {
+                div()
+                    .id(id)
+                    .px_3()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_color(c_text)
+                    .hover(move |s| s.bg(c_hover))
+                    .child(label)
+            };
+            div()
+                .id("csd-titlebar")
+                .flex()
+                .flex_row()
+                .items_center()
+                .h(px(34.0))
+                .ml(px(-16.0))
+                .mr(px(-16.0))
+                .bg(c_panel)
+                .border_b_1()
+                .border_color(c_border)
+                .child(
+                    div()
+                        .id("csd-drag")
+                        .flex()
+                        .flex_1()
+                        .h_full()
+                        .items_center()
+                        .px_3()
+                        .on_mouse_down(MouseButton::Left, |_, window, _cx| {
+                            window.start_window_move();
+                        })
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c_sub)
+                                .child("FXCalc"),
+                        ),
+                )
+                .child(
+                    control("csd-min", "—")
+                        .on_click(|_, window, _cx| window.minimize_window()),
+                )
+                .child(control("csd-max", "▢").on_click(|_, window, _cx| window.zoom_window()))
+                .child(
+                    control("csd-close", "✕")
+                        .hover(|s| s.bg(rgb(0xe81123)).text_color(rgb(0xffffff)))
+                        .on_click(|_, window, _cx| window.remove_window()),
+                )
+        });
+
         if !self.update_started {
             self.update_started = true;
             self.update_status = "Checking…".to_string();
@@ -649,7 +712,10 @@ impl Render for State {
             rows.push(row);
         }
 
-        let board_viewport = (f32::from(window.bounds().size.height) - 420.0).max(80.0);
+        let board_viewport = (f32::from(window.bounds().size.height)
+            - 420.0
+            - if csd { 46.0 } else { 0.0 })
+        .max(80.0);
         let board_content_h = board_count * 39.0;
         let board_thumb_h = if board_content_h <= board_viewport {
             board_viewport
@@ -1185,7 +1251,7 @@ impl Render for State {
                 );
             settings_rows.push(row);
         }
-        for (key, label, sub, on) in [
+        let mut toggles: Vec<(&str, &str, &str, bool)> = vec![
             (
                 "animations",
                 "Animations",
@@ -1216,7 +1282,16 @@ impl Render for State {
                 "Download and install new versions automatically",
                 self.auto_update,
             ),
-        ] {
+        ];
+        if cfg!(target_os = "linux") {
+            toggles.push((
+                "titlebar",
+                "Window controls",
+                "Draw minimize and close buttons in the app",
+                self.custom_titlebar,
+            ));
+        }
+        for (key, label, sub, on) in toggles {
             let row = div()
                 .flex()
                  
@@ -1260,6 +1335,7 @@ impl Render for State {
                                 "all" => this.show_all = !this.show_all,
                                 "window" => this.remember_window = !this.remember_window,
                                 "autoupdate" => this.auto_update = !this.auto_update,
+                                "titlebar" => this.custom_titlebar = !this.custom_titlebar,
                                 _ => this.trim_zeros = !this.trim_zeros,
                             }
                             if key == "autoupdate"
@@ -2259,8 +2335,12 @@ impl Render for State {
             .bg(c_bg)
             .text_color(c_text)
             .font_family("Segoe UI Variable")
-            .p_4()
+            .pl_4()
+            .pr_4()
+            .pb_4()
+            .pt(if csd { px(0.0) } else { px(16.0) })
             .gap_3()
+            .children(titlebar)
             .child(tabbar)
             .child(content)
     }
@@ -2640,6 +2720,10 @@ fn main() {
                 appears_transparent: false,
                 traffic_light_position: None,
             }),
+            // The app draws its own titlebar on Linux, so don't ask the
+            // compositor for a second one.
+            #[cfg(target_os = "linux")]
+            window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {

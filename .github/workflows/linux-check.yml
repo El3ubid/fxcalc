@@ -1,0 +1,26 @@
+name: Linux check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/linux-check.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GPUI Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig1-dev libfreetype-dev libssl-dev libasound2-dev libudev-dev libvulkan-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release -p fxcalc
+      - name: Test core
+        run: cargo test -p fxcalc-core
