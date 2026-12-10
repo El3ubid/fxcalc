@@ -1,6 +1,6 @@
 [package]
 name = "fxcalc-core"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 license = "MIT"
 description = "Calculator expression parser and offline currency conversion (ECB reference rates)"

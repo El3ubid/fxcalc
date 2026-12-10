@@ -2343,6 +2343,9 @@ fn set_dark_titlebar(_window: &mut Window, dark: bool) {
 fn set_dark_titlebar(_window: &mut Window, _dark: bool) {}
 
 fn system_is_dark() -> bool {
+    #[cfg(not(windows))]
+    return true; // no registry on Linux; System theme defaults to dark
+    #[allow(unreachable_code)]
     let out = std::process::Command::new("reg")
         .args([
             "query",
@@ -2436,11 +2439,22 @@ fn version_tuple(v: &str) -> (u64, u64, u64) {
     )
 }
 
+fn curl_bin() -> &'static str {
+    #[cfg(windows)]
+    {
+        "curl.exe"
+    }
+    #[cfg(not(windows))]
+    {
+        "curl"
+    }
+}
+
 fn check_latest_release() -> (String, Option<String>) {
     let failed = || ("Couldn't check for updates".to_string(), None);
     #[cfg(windows)]
     use std::os::windows::process::CommandExt;
-    let mut cmd = std::process::Command::new("curl.exe");
+    let mut cmd = std::process::Command::new(curl_bin());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: never flash a console
     let out = cmd
@@ -2474,7 +2488,7 @@ fn check_latest_release() -> (String, Option<String>) {
 fn run_curl(args: &[&str]) -> bool {
     #[cfg(windows)]
     use std::os::windows::process::CommandExt;
-    let mut cmd = std::process::Command::new("curl.exe");
+    let mut cmd = std::process::Command::new(curl_bin());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     cmd.args(args)
