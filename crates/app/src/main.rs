@@ -173,10 +173,26 @@ struct State {
     update_tag: Option<String>,
 }
 
+fn read_settings_text() -> Option<String> {
+    if let Some(p) = settings_path() {
+        if let Ok(t) = std::fs::read_to_string(&p) {
+            return Some(t);
+        }
+    }
+    // Fallback: pre-rename settings folder, so saved settings survive the rename.
+    let old_path = std::env::var_os("APPDATA").map(|p| {
+        let mut d = std::path::PathBuf::from(p);
+        d.push("RateCalc");
+        d.push("settings.txt");
+        d
+    })?;
+    std::fs::read_to_string(old_path).ok()
+}
+
 fn settings_path() -> Option<std::path::PathBuf> {
     std::env::var_os("APPDATA").map(|p| {
         let mut d = std::path::PathBuf::from(p);
-        d.push("RateCalc");
+        d.push("FXCalc");
         d.push("settings.txt");
         d
     })
@@ -217,8 +233,7 @@ impl State {
     }
 
     fn load_settings(&mut self) {
-        let Some(path) = settings_path() else { return };
-        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let Some(text) = read_settings_text() else { return };
         let mut remember = true;
         let mut tab_name: Option<String> = None;
         let mut theme_str: Option<String> = None;
@@ -227,7 +242,12 @@ impl State {
         for line in text.lines() {
             if let Some((key, value)) = line.split_once('=') {
                 match key {
-                    "base" if !value.is_empty() => self.from = value.to_string(),
+                    "base"
+                        if !value.is_empty()
+                            && RATES_PER_EUR.iter().any(|(c, _)| *c == value) =>
+                    {
+                        self.from = value.to_string()
+                    }
                     "animations" => self.animations = value == "true",
                     "show_all" => self.show_all = value == "true",
                     "trim_zeros" => self.trim_zeros = value == "true",
@@ -2223,8 +2243,7 @@ fn initial_dark() -> bool {
 }
 
 fn persisted_bounds() -> Option<Bounds<Pixels>> {
-    let path = settings_path()?;
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = read_settings_text()?;
     let get = |k: &str| -> Option<String> {
         text.lines().find_map(|l| {
             let (kk, vv) = l.split_once('=')?;
@@ -2236,9 +2255,8 @@ fn persisted_bounds() -> Option<Bounds<Pixels>> {
     }
     let parse = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok());
     let (x, y, w, h) = (parse("win_x")?, parse("win_y")?, parse("win_w")?, parse("win_h")?);
-    if w <= 0.0 || h <= 0.0 {
-        return None;
-    }
+    let w = w.max(420.0);
+    let h = h.max(560.0);
     Some(Bounds {
         origin: point(px(x), px(y)),
         size: size(px(w), px(h)),
