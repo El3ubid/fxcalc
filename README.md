@@ -28,7 +28,7 @@ No account, no API key, no internet needed — exchange rates are bundled.
 
 ## Run
 
-Download `fxcalc.exe` (Windows) or `fxcalc-linux-x64.tar.gz` (Linux — extract and run `./fxcalc`) from Releases — no installer needed.
+Download `fxcalc.exe` (Windows), `fxcalc-x86_64.AppImage` (Linux — `chmod +x` and run), or `fxcalc-linux-x64.tar.gz` (Linux — extract and run `./fxcalc`) from Releases — no installer needed.
 The exe is unsigned, so SmartScreen may warn: **More info → Run anyway**.
 Typing digits/operators goes to the active tab, `Enter` evaluates, `Esc`
 clears (or closes the currency menu).
