@@ -2339,6 +2339,9 @@ fn set_dark_titlebar(_window: &mut Window, dark: bool) {
     }
 }
 
+#[cfg(not(windows))]
+fn set_dark_titlebar(_window: &mut Window, _dark: bool) {}
+
 fn system_is_dark() -> bool {
     let out = std::process::Command::new("reg")
         .args([
