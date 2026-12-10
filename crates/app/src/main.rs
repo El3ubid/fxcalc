@@ -222,6 +222,7 @@ fn rate_date_label() -> String {
 
 /// Short user-facing release notes shown on the About page, newest first.
 const CHANGELOG: &[(&str, &str)] = &[
+    ("v0.1.8", "Fix: brief console flash on startup"),
     (
         "v0.1.7",
         "Click a converted rate to copy it; rates date in the header; reset to defaults",
@@ -2650,13 +2651,19 @@ fn system_is_dark() -> bool {
     #[cfg(not(windows))]
     return true; // no registry on Linux; System theme defaults to dark
     #[allow(unreachable_code)]
-    let out = std::process::Command::new("reg")
+    let mut cmd = std::process::Command::new("reg");
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: never flash a console
+    let out = cmd
         .args([
             "query",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "/v",
             "AppsUseLightTheme",
         ])
+        .stdin(std::process::Stdio::null())
         .output();
     match out {
         Ok(o) => !String::from_utf8_lossy(&o.stdout).contains("0x1"),
