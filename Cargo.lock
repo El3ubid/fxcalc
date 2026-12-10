@@ -1934,6 +1934,7 @@ dependencies = [
  "fxcalc-core",
  "gpui",
  "image",
+ "sha2 0.10.9",
  "winresource",
 ]
 

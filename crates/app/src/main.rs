@@ -171,6 +171,8 @@ struct State {
     picker_drag: Option<(f32, f32)>,
     update_status: String,
     update_tag: Option<String>,
+    update_started: bool,
+    auto_update: bool,
 }
 
 fn read_settings_text() -> Option<String> {
@@ -227,6 +229,8 @@ impl State {
             picker_drag: None,
             update_status: "Not checked yet".to_string(),
             update_tag: None,
+            update_started: false,
+            auto_update: false,
         };
         state.load_settings();
         state
@@ -259,6 +263,7 @@ impl State {
                     "win_h" => wh = value.parse().ok(),
                     "theme" => theme_str = Some(value.to_string()),
                     "accent" => accent_str = Some(value.to_string()),
+                    "auto_update" => self.auto_update = value == "true",
                     _ => {}
                 }
             }
@@ -307,13 +312,14 @@ impl State {
             Tab::Settings => "settings",
         };
         let text = format!(
-            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
+            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nauto_update={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
             self.from,
             self.animations,
             self.show_all,
             self.trim_zeros,
             self.theme.as_str(),
             self.accent.as_str(),
+            self.auto_update,
             self.remember_window,
             tab_name,
             wx as i32,
@@ -367,11 +373,46 @@ impl State {
         cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
             let mut cx = (*cx).clone();
             async move {
-                let (status, tag) = check_latest_release();
+                let (status, tag) = cx
+                    .background_executor()
+                    .spawn(async move { check_latest_release() })
+                    .await;
                 let _ = entity.update(&mut cx, |this, cx| {
                     this.update_status = status;
                     this.update_tag = tag;
+                    if this.auto_update && this.update_tag.is_some() {
+                        this.spawn_download(cx);
+                    }
                     cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_download(&mut self, cx: &mut Context<Self>) {
+        let Some(tag) = self.update_tag.clone() else {
+            return;
+        };
+        self.update_status = "Downloading update…".to_string();
+        cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
+            let mut cx = (*cx).clone();
+            async move {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { download_update(&tag) })
+                    .await;
+                let _ = entity.update(&mut cx, |this, cx| {
+                    match result {
+                        Ok(path) => {
+                            install_update_and_restart(&path);
+                            cx.quit();
+                        }
+                        Err(msg) => {
+                            this.update_status = msg;
+                            cx.notify();
+                        }
+                    }
                 });
             }
         })
@@ -469,6 +510,12 @@ impl Render for State {
             (Accent::Violet, false) => (rgb(0x6d4fc4), rgb(0x6d4fc4), rgb(0x5d41ad)),
         };
         let c_accent_hsla: Hsla = c_accent.into();
+
+        if !self.update_started {
+            self.update_started = true;
+            self.update_status = "Checking…".to_string();
+            self.spawn_update_check(cx);
+        }
 
         let amount = self.amount();
         let converted = amount.and_then(|a| convert_all(a, &self.from).ok());
@@ -846,12 +893,12 @@ impl Render for State {
             .rounded_full()
             .cursor_pointer()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(if self.page == Page::About {
+            .text_color(if self.page == Page::About || self.update_tag.is_some() {
                 rgb(0xffffff)
             } else {
                 c_text
             })
-            .bg(if self.page == Page::About {
+            .bg(if self.page == Page::About || self.update_tag.is_some() {
                 c_accent
             } else {
                 c_btn
@@ -1100,6 +1147,12 @@ impl Render for State {
                 "Reopen on the same tab and window position",
                 self.remember_window,
             ),
+            (
+                "autoupdate",
+                "Auto update",
+                "Download and install new versions automatically",
+                self.auto_update,
+            ),
         ] {
             let row = div()
                 .flex()
@@ -1143,7 +1196,14 @@ impl Render for State {
                                 "animations" => this.animations = !this.animations,
                                 "all" => this.show_all = !this.show_all,
                                 "window" => this.remember_window = !this.remember_window,
+                                "autoupdate" => this.auto_update = !this.auto_update,
                                 _ => this.trim_zeros = !this.trim_zeros,
+                            }
+                            if key == "autoupdate"
+                                && this.auto_update
+                                && this.update_tag.is_some()
+                            {
+                                this.spawn_download(cx);
                             }
                             this.save_settings();
                             cx.notify();
@@ -1395,12 +1455,18 @@ impl Render for State {
                                 .hover(|s| s.bg(c_accent_hover))
                                 .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                                     if this.update_tag.is_some() {
-                                        cx.open_url(
-                                            "https://github.com/El3ubid/fxcalc/releases/latest",
-                                        );
+                                        if this.auto_update {
+                                            this.spawn_download(cx);
+                                        } else {
+                                            cx.open_url(
+                                                "https://github.com/El3ubid/fxcalc/releases/latest",
+                                            );
+                                        }
                                         return;
                                     }
-                                    if this.update_status == "Checking…" {
+                                    if this.update_status == "Checking…"
+                                        || this.update_status == "Downloading update…"
+                                    {
                                         return;
                                     }
                                     this.update_status = "Checking…".to_string();
@@ -1410,6 +1476,8 @@ impl Render for State {
                                 .child(
                                     if self.update_status == "Checking…" {
                                         "Checking…"
+                                    } else if self.update_tag.is_some() && self.auto_update {
+                                        "Update"
                                     } else if self.update_tag.is_some() {
                                         "Download"
                                     } else {
@@ -2304,7 +2372,12 @@ fn version_tuple(v: &str) -> (u64, u64, u64) {
 
 fn check_latest_release() -> (String, Option<String>) {
     let failed = || ("Couldn't check for updates".to_string(), None);
-    let out = std::process::Command::new("curl.exe")
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("curl.exe");
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: never flash a console
+    let out = cmd
         .args([
             "-sf",
             "-A",
@@ -2329,6 +2402,98 @@ fn check_latest_release() -> (String, Option<String>) {
             format!("You're on the latest ({})", env!("CARGO_PKG_VERSION")),
             None,
         )
+    }
+}
+
+fn run_curl(args: &[&str]) -> bool {
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("curl.exe");
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn download_update(tag: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+
+    let dest = std::env::temp_dir().join("fxcalc-update.exe");
+    let exe_url = format!(
+        "https://github.com/El3ubid/fxcalc/releases/download/{tag}/fxcalc.exe"
+    );
+    if !run_curl(&[
+        "-sfL",
+        "--max-time",
+        "300",
+        "-o",
+        &dest.to_string_lossy(),
+        &exe_url,
+    ]) {
+        return Err("Download failed".to_string());
+    }
+
+    let sums_path = std::env::temp_dir().join("fxcalc-SHA256SUMS.txt");
+    let sums_url = format!(
+        "https://github.com/El3ubid/fxcalc/releases/download/{tag}/SHA256SUMS.txt"
+    );
+    if !run_curl(&[
+        "-sfL",
+        "--max-time",
+        "30",
+        "-o",
+        &sums_path.to_string_lossy(),
+        &sums_url,
+    ]) {
+        return Err("Checksum download failed".to_string());
+    }
+    let sums = std::fs::read_to_string(&sums_path)
+        .map_err(|_| "Checksum download failed".to_string())?;
+    let expected = sums
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let bytes = std::fs::read(&dest).map_err(|_| "Download failed".to_string())?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if actual != expected {
+        return Err("Checksum mismatch — update aborted".to_string());
+    }
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+fn install_update_and_restart(downloaded: &str) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let bat = std::env::temp_dir().join("fxcalc-update.bat");
+    let content = format!(
+        "@echo off\r\nping 127.0.0.1 -n 3 >nul\r\nmove /y \"{downloaded}\" \"{}\"\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+        exe.display(),
+        exe.display()
+    );
+    if std::fs::write(&bat, content).is_err() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd.exe")
+            .args(["/c", &bat.to_string_lossy()])
+            .creation_flags(0x0800_0000)
+            .spawn();
     }
 }
 

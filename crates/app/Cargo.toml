@@ -15,5 +15,6 @@ image = "0.25"
 
 [dependencies]
 anyhow = "1"
+sha2 = "0.10"
 gpui = "0.2.2"
 fxcalc-core = { path = "../core" }
