@@ -53,7 +53,11 @@ jobs:
           chmod +x linuxdeploy-x86_64.AppImage linuxdeploy-plugin-appimage-x86_64.AppImage
           ln -s "$PWD/linuxdeploy-plugin-appimage-x86_64.AppImage" "$PWD/linuxdeploy-plugin-appimage"
           export PATH="$PWD:$PATH"
-          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run --appdir AppDir --plugin appimage --output fxcalc-x86_64.AppImage
+          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run --appdir AppDir --output appimage
+          generated=$(find . -maxdepth 1 -name '*.AppImage' ! -name 'linuxdeploy*' | head -n 1)
+          echo "Generated AppImage: $generated"
+          mv "$generated" fxcalc-x86_64.AppImage
+          ls -lh fxcalc-x86_64.AppImage
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
