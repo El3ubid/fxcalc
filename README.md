@@ -26,9 +26,11 @@ No account, no API key, no internet needed — exchange rates are bundled.
   as a fallback).
 - **About (i button):** version, rates snapshot, what's new, update check, and
   GitHub link.
-- Rates: public exchange-rate snapshot dated **2026-12-10**, converted to
-  units per EUR. Bundled for offline use and refreshed with each release —
-  the About page and the converter header show the packaged snapshot date.
+- Rates: bundled snapshot dated **2026-12-10** (units per EUR) for offline
+  use. On launch the app refreshes rates online from ExchangeRate-API and
+  caches them next to settings; the header and About page show the date
+  actually in use. Turn this off in Settings -> Live rates. The bundled
+  snapshot is replaced with each release.
 
 ## Run
 

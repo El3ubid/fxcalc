@@ -4,31 +4,55 @@
 
 include!("rates.rs");
 
-fn rate_per_eur(code: &str) -> Result<f64, String> {
-    RATES_PER_EUR
+fn rate_in_table(table: &[(&str, f64)], code: &str) -> Result<f64, String> {
+    table
         .iter()
         .find(|(c, _)| *c == code)
         .map(|(_, r)| *r)
         .ok_or_else(|| format!("unknown currency code '{code}'"))
 }
 
-/// Convert `amount` from currency `from` to currency `to` using the bundled rates.
-pub fn convert(amount: f64, from: &str, to: &str) -> Result<f64, String> {
+#[cfg(test)]
+fn rate_per_eur(code: &str) -> Result<f64, String> {
+    rate_in_table(RATES_PER_EUR, code)
+}
+
+/// Convert `amount` from currency `from` to currency `to` using `table` (units per 1 EUR).
+pub fn convert_with(
+    amount: f64,
+    from: &str,
+    to: &str,
+    table: &[(&str, f64)],
+) -> Result<f64, String> {
     if !amount.is_finite() {
         return Err("amount must be finite".to_string());
     }
-    let from_rate = rate_per_eur(&from.to_ascii_uppercase())?;
-    let to_rate = rate_per_eur(&to.to_ascii_uppercase())?;
+    let from_rate = rate_in_table(table, &from.to_ascii_uppercase())?;
+    let to_rate = rate_in_table(table, &to.to_ascii_uppercase())?;
     Ok(amount * to_rate / from_rate)
+}
+
+/// Convert `amount` from currency `from` to currency `to` using the bundled rates.
+pub fn convert(amount: f64, from: &str, to: &str) -> Result<f64, String> {
+    convert_with(amount, from, to, RATES_PER_EUR)
+}
+
+/// Convert `amount` from `from` into every currency in `table`, in table order.
+pub fn convert_all_with(
+    amount: f64,
+    from: &str,
+    table: &[(&'static str, f64)],
+) -> Result<Vec<(&'static str, f64)>, String> {
+    let mut out = Vec::with_capacity(table.len());
+    for (code, _) in table {
+        out.push((*code, convert_with(amount, from, code, table)?));
+    }
+    Ok(out)
 }
 
 /// Convert `amount` from `from` into every bundled currency, in table order.
 pub fn convert_all(amount: f64, from: &str) -> Result<Vec<(&'static str, f64)>, String> {
-    let mut out = Vec::with_capacity(RATES_PER_EUR.len());
-    for (code, _) in RATES_PER_EUR {
-        out.push((*code, convert(amount, from, code)?));
-    }
-    Ok(out)
+    convert_all_with(amount, from, RATES_PER_EUR)
 }
 
 /// Broad region label for a currency code, used for picker filtering.
@@ -376,6 +400,20 @@ mod tests {
         assert_eq!(all[0], ("EUR", 1.0));
         let usd = rate_per_eur("USD").unwrap();
         assert!(all.iter().any(|(c, v)| *c == "USD" && *v == usd));
+    }
+
+    #[test]
+    fn convert_all_with_uses_override_table() {
+        let mut table: Vec<(&str, f64)> = RATES_PER_EUR.to_vec();
+        for entry in table.iter_mut() {
+            if entry.0 == "USD" {
+                entry.1 = 1.25;
+            }
+        }
+        let all = convert_all_with(100.0, "EUR", &table).unwrap();
+        assert_eq!(all.iter().find(|(c, _)| *c == "USD").unwrap().1, 125.0);
+        let back = convert_with(125.0, "USD", "EUR", &table).unwrap();
+        assert!((back - 100.0).abs() < 1e-9);
     }
 
     #[test]

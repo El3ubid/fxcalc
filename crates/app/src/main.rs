@@ -29,7 +29,7 @@ fn flag_color(code: &str) -> Rgba {
     }
 }
 use fxcalc_core::{
-    convert_all, currency_symbol, eval_expression, format_currency, format_result, region_for,
+    convert_all_with, currency_symbol, eval_expression, format_currency, format_result, region_for,
     RATE_DATE, RATES_PER_EUR,
 };
 
@@ -175,6 +175,9 @@ struct State {
     update_tag: Option<String>,
     update_started: bool,
     auto_update: bool,
+    live_rates: bool,
+    rates_date: String,
+    live_rate_values: Option<std::collections::HashMap<String, f64>>,
     custom_titlebar: bool,
     /// Code of the value just copied, with the time, for the "Copied" flash.
     copy_flash: Option<(String, Instant)>,
@@ -198,11 +201,11 @@ fn read_settings_text() -> Option<String> {
     std::fs::read_to_string(old_path).ok()
 }
 
-/// RATE_DATE ("2026-12-10") shown as "10 Dec 2026" in the converter header.
-fn rate_date_label() -> String {
-    let mut parts = RATE_DATE.split('-');
+/// An ISO date ("2026-12-10") shown as "10 Dec 2026" in the converter header.
+fn rate_date_label(iso: &str) -> String {
+    let mut parts = iso.split('-');
     let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
-        return RATE_DATE.to_string();
+        return iso.to_string();
     };
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -224,6 +227,10 @@ fn rate_date_label() -> String {
 
 /// Short user-facing release notes shown on the About page, newest first.
 const CHANGELOG: &[(&str, &str)] = &[
+    (
+        "Unreleased",
+        "Live rates refresh on launch; bundled snapshot works offline",
+    ),
     (
         "v0.1.9",
         "Linux: resizable window and scrollable Settings; AppImage delta updates",
@@ -292,11 +299,15 @@ impl State {
             update_tag: None,
             update_started: false,
             auto_update: false,
+            live_rates: true,
+            rates_date: RATE_DATE.to_string(),
+            live_rate_values: None,
             custom_titlebar: cfg!(target_os = "linux"),
             copy_flash: None,
             reset_armed: false,
         };
         state.load_settings();
+        state.load_cached_rates();
         state
     }
 
@@ -328,6 +339,7 @@ impl State {
                     "theme" => theme_str = Some(value.to_string()),
                     "accent" => accent_str = Some(value.to_string()),
                     "auto_update" => self.auto_update = value == "true",
+                    "live_rates" => self.live_rates = value == "true",
                     "titlebar" => self.custom_titlebar = value == "true",
                     _ => {}
                 }
@@ -377,7 +389,7 @@ impl State {
             Tab::Settings => "settings",
         };
         let text = format!(
-            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nauto_update={}\ntitlebar={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
+            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nauto_update={}\nlive_rates={}\ntitlebar={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
             self.from,
             self.animations,
             self.show_all,
@@ -385,6 +397,7 @@ impl State {
             self.theme.as_str(),
             self.accent.as_str(),
             self.auto_update,
+            self.live_rates,
             self.custom_titlebar,
             self.remember_window,
             tab_name,
@@ -394,6 +407,30 @@ impl State {
             wh as i32
         );
         let _ = std::fs::write(path, text);
+    }
+
+    fn effective_rates(&self) -> Vec<(&'static str, f64)> {
+        RATES_PER_EUR
+            .iter()
+            .map(|(code, bundled)| {
+                let value = self
+                    .live_rate_values
+                    .as_ref()
+                    .and_then(|m| m.get(*code))
+                    .copied()
+                    .unwrap_or(*bundled);
+                (*code, value)
+            })
+            .collect()
+    }
+
+    fn load_cached_rates(&mut self) {
+        if let Some((date, map)) = load_rates_cache() {
+            if date > self.rates_date {
+                self.rates_date = date;
+                self.live_rate_values = Some(map);
+            }
+        }
     }
 
     fn amount(&self) -> Option<f64> {
@@ -448,6 +485,31 @@ impl State {
                     this.update_tag = tag;
                     if this.auto_update && this.update_tag.is_some() {
                         this.spawn_download(cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_rates_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.live_rates {
+            return;
+        }
+        cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
+            let mut cx = (*cx).clone();
+            async move {
+                let fetched = cx
+                    .background_executor()
+                    .spawn(async move { fetch_live_rates() })
+                    .await;
+                let _ = entity.update(&mut cx, |this, cx| {
+                    if let Some((date, map)) = fetched {
+                        if date > this.rates_date {
+                            this.rates_date = date;
+                            this.live_rate_values = Some(map);
+                        }
                     }
                     cx.notify();
                 });
@@ -515,11 +577,18 @@ impl State {
         self.theme = ThemeMode::System;
         self.accent = Accent::Blue;
         self.auto_update = false;
+        self.live_rates = true;
+        self.live_rate_values = None;
+        self.rates_date = RATE_DATE.to_string();
+        if let Some(p) = rates_cache_path() {
+            let _ = std::fs::remove_file(p);
+        }
         self.custom_titlebar = cfg!(target_os = "linux");
         self.tab = Tab::Converter;
         self.page = Page::Tabs;
         self.reset_armed = false;
         self.save_settings();
+        self.spawn_rates_refresh(cx);
         cx.notify();
     }
 
@@ -678,10 +747,11 @@ impl Render for State {
             self.update_started = true;
             self.update_status = "Checking…".to_string();
             self.spawn_update_check(cx);
+            self.spawn_rates_refresh(cx);
         }
 
         let amount = self.amount();
-        let converted = amount.and_then(|a| convert_all(a, &self.from).ok());
+        let converted = amount.and_then(|a| convert_all_with(a, &self.from, &self.effective_rates()).ok());
 
         // --- currency board rows (click a row to make it the base currency) ---
         let codes: Vec<&'static str> = if self.picker_region != RegionFilter::All {
@@ -1407,6 +1477,12 @@ impl Render for State {
                 "Download and install new versions automatically",
                 self.auto_update,
             ),
+            (
+                "liverates",
+                "Live rates",
+                "Refresh exchange rates online on launch; bundled snapshot when offline",
+                self.live_rates,
+            ),
         ];
         if cfg!(target_os = "linux") {
             toggles.push((
@@ -1460,6 +1536,12 @@ impl Render for State {
                                 "all" => this.show_all = !this.show_all,
                                 "window" => this.remember_window = !this.remember_window,
                                 "autoupdate" => this.auto_update = !this.auto_update,
+                                "liverates" => {
+                                    this.live_rates = !this.live_rates;
+                                    if this.live_rates {
+                                        this.spawn_rates_refresh(cx);
+                                    }
+                                }
                                 "titlebar" => this.custom_titlebar = !this.custom_titlebar,
                                 _ => this.trim_zeros = !this.trim_zeros,
                             }
@@ -1480,7 +1562,8 @@ impl Render for State {
         // --- currency picker rows (built per tab, anchored in that tab) ---
         let make_picker_rows = |cx: &mut Context<Self>| -> Vec<Stateful<Div>> {
             let mut picker_rows: Vec<Stateful<Div>> = Vec::with_capacity(RATES_PER_EUR.len());
-            for (code, rate) in RATES_PER_EUR {
+            let effective_rates = self.effective_rates();
+            for (code, rate) in &effective_rates {
                 let code: &'static str = code;
                 let is_base = self.from == code;
                 let region = region_for(code);
@@ -1636,7 +1719,7 @@ impl Render for State {
                 ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
                 (
                     "Rates snapshot".to_string(),
-                    format!("{} · {} currencies", RATE_DATE, RATES_PER_EUR.len()),
+                    format!("{} · {} currencies", self.rates_date, RATES_PER_EUR.len()),
                 ),
             ] {
                 about_rows.push(
@@ -1877,7 +1960,7 @@ impl Render for State {
                                             .pr_1()
                                             .text_sm()
                                             .text_color(c_sub)
-                                            .child(format!("Rates · {}", rate_date_label())),
+                                            .child(format!("Rates · {}", rate_date_label(&self.rates_date))),
                                     )
                              )
                             .child(
@@ -2878,6 +2961,176 @@ fn version_tuple(v: &str) -> (u64, u64, u64) {
         parts.next().unwrap_or(0),
         parts.next().unwrap_or(0),
     )
+}
+
+
+fn rates_cache_path() -> Option<std::path::PathBuf> {
+    settings_path()?.parent().map(|dir| dir.join("rates.json"))
+}
+
+fn json_string_field(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let start = text.find(&needle)?;
+    let rest = &text[start + needle.len()..];
+    let colon = rest.find(':')?;
+    let rest = rest[colon + 1..].trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in rest.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            break;
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+fn parse_rates_map(text: &str) -> std::collections::HashMap<String, f64> {
+    let mut map = std::collections::HashMap::new();
+    let Some(rates_at) = text.find("\"rates\"") else {
+        return map;
+    };
+    let Some(open_rel) = text[rates_at..].find('{') else {
+        return map;
+    };
+    let start = rates_at + open_rel + 1;
+    let Some(close_rel) = text[start..].find('}') else {
+        return map;
+    };
+    let body = &text[start..start + close_rel];
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let code_start = i + 1;
+        let Some(end_rel) = body[code_start..].find('"') else {
+            break;
+        };
+        let code = &body[code_start..code_start + end_rel];
+        let after = code_start + end_rel + 1;
+        let Some(colon_rel) = body[after..].find(':') else {
+            break;
+        };
+        let value_at = after + colon_rel + 1;
+        let tail = body[value_at..].trim_start();
+        let skipped = body[value_at..].len() - tail.len();
+        let num_end = tail
+            .find(|c: char| {
+                !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+            })
+            .unwrap_or(tail.len());
+        if let Ok(v) = tail[..num_end].parse::<f64>() {
+            if v.is_finite() && v > 0.0 {
+                map.insert(code.to_string(), v);
+            }
+        }
+        i = value_at + skipped + num_end;
+    }
+    map
+}
+
+fn iso_date_from_api_time(s: &str) -> Option<String> {
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() < 4 {
+        return None;
+    }
+    let day: u32 = parts[1].parse().ok()?;
+    let month = match parts[2] {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: u32 = parts[3].parse().ok()?;
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn load_rates_cache() -> Option<(String, std::collections::HashMap<String, f64>)> {
+    let text = std::fs::read_to_string(rates_cache_path()?).ok()?;
+    let date = json_string_field(&text, "date_iso")?;
+    if date.as_str() <= RATE_DATE {
+        return None;
+    }
+    let map = parse_rates_map(&text);
+    if map.len() < 100 {
+        return None;
+    }
+    Some((date, map))
+}
+
+fn save_rates_cache(date: &str, map: &std::collections::HashMap<String, f64>) {
+    let Some(path) = rates_cache_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut out = format!("{{\"date_iso\":\"{date}\",\"rates\":{{");
+    let mut first = true;
+    for (code, _) in RATES_PER_EUR {
+        if let Some(v) = map.get(*code) {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            out.push_str(&format!("\"{code}\":{v}"));
+        }
+    }
+    out.push_str("}}");
+    let _ = std::fs::write(path, out);
+}
+
+fn fetch_live_rates() -> Option<(String, std::collections::HashMap<String, f64>)> {
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new(curl_bin());
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: never flash a console
+    let out = cmd
+        .args([
+            "-sf",
+            "-A",
+            "FXCalc",
+            "--max-time",
+            "10",
+            "https://open.er-api.com/v6/latest/EUR",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let date = json_string_field(&text, "time_last_update_utc")
+        .and_then(|s| iso_date_from_api_time(&s))?;
+    if date.as_str() <= RATE_DATE {
+        return None;
+    }
+    let map = parse_rates_map(&text);
+    if map.len() < 100 || !map.contains_key("USD") {
+        return None;
+    }
+    save_rates_cache(&date, &map);
+    Some((date, map))
 }
 
 fn curl_bin() -> &'static str {
