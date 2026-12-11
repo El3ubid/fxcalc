@@ -228,7 +228,7 @@ fn rate_date_label(iso: &str) -> String {
 /// Short user-facing release notes shown on the About page, newest first.
 const CHANGELOG: &[(&str, &str)] = &[
     (
-        "Unreleased",
+        "v0.1.10",
         "Live rates refresh on launch; bundled snapshot works offline",
     ),
     (
