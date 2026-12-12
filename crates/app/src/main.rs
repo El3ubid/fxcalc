@@ -1598,7 +1598,7 @@ impl Render for State {
             (
                 "animations",
                 self.t("Animations"),
-                self.t("Fade transitions between tabs and rows"),
+                "",
                 self.animations,
             ),
             (
