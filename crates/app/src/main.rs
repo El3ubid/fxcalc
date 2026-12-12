@@ -6,6 +6,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 mod flags;
+mod i18n;
 
 mod flag_colors {
     include!(concat!(env!("OUT_DIR"), "/flag_colors.rs"));
@@ -70,22 +71,6 @@ impl RegionFilter {
         }
     }
 
-    fn ar_label(&self) -> String {
-        self.as_str_ar().to_string()
-    }
-
-    fn as_str_ar(&self) -> &'static str {
-        match self {
-            Self::All => "الكل",
-            Self::MiddleEast => "الشرق الأوسط",
-            Self::Europe => "أوروبا",
-            Self::Americas => "الأمريكتان",
-            Self::Asia => "آسيا",
-            Self::Africa => "أفريقيا",
-            Self::Oceania => "أوقيانوسيا",
-        }
-    }
-
     const ALL: [Self; 7] = [
         Self::All,
         Self::MiddleEast,
@@ -109,6 +94,11 @@ enum Lang {
     #[default]
     En,
     Ar,
+    Fr,
+    Es,
+    De,
+    It,
+    Pt,
 }
 
 impl Lang {
@@ -116,8 +106,31 @@ impl Lang {
         match self {
             Self::En => "en",
             Self::Ar => "ar",
+            Self::Fr => "fr",
+            Self::Es => "es",
+            Self::De => "de",
+            Self::It => "it",
+            Self::Pt => "pt",
         }
     }
+
+    fn endonym(&self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Ar => "العربية",
+            Self::Fr => "Français",
+            Self::Es => "Español",
+            Self::De => "Deutsch",
+            Self::It => "Italiano",
+            Self::Pt => "Português",
+        }
+    }
+
+    fn is_rtl(&self) -> bool {
+        matches!(self, Self::Ar)
+    }
+
+    const ALL: [Self; 7] = [Self::En, Self::Ar, Self::Fr, Self::Es, Self::De, Self::It, Self::Pt];
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -246,9 +259,29 @@ fn rate_date_label(iso: &str, lang: Lang) -> String {
     const MONTHS_AR: [&str; 12] = [
         "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
     ];
+    const MONTHS_FR: [&str; 12] = [
+        "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.",
+    ];
+    const MONTHS_ES: [&str; 12] = [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
+    ];
+    const MONTHS_DE: [&str; 12] = [
+        "Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
+    ];
+    const MONTHS_IT: [&str; 12] = [
+        "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
+    ];
+    const MONTHS_PT: [&str; 12] = [
+        "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
+    ];
     let months = match lang {
         Lang::En => MONTHS_EN,
         Lang::Ar => MONTHS_AR,
+        Lang::Fr => MONTHS_FR,
+        Lang::Es => MONTHS_ES,
+        Lang::De => MONTHS_DE,
+        Lang::It => MONTHS_IT,
+        Lang::Pt => MONTHS_PT,
     };
     let name = month
         .parse::<usize>()
@@ -377,8 +410,8 @@ impl State {
         };
         state.load_settings();
         state.load_cached_rates();
-        if state.lang == Lang::Ar {
-            state.update_status = "لم يتم التحقق بعد".to_string();
+        if state.lang != Lang::En {
+            state.update_status = i18n::localize(state.lang.as_str(), "Not checked yet").to_string();
         }
         state
     }
@@ -413,7 +446,15 @@ impl State {
                     "auto_update" => self.auto_update = value == "true",
                     "live_rates" => self.live_rates = value == "true",
                     "lang" => {
-                        self.lang = if value == "ar" { Lang::Ar } else { Lang::En };
+                        self.lang = match value {
+                            "ar" => Lang::Ar,
+                            "fr" => Lang::Fr,
+                            "es" => Lang::Es,
+                            "de" => Lang::De,
+                            "it" => Lang::It,
+                            "pt" => Lang::Pt,
+                            _ => Lang::En,
+                        };
                     }
                     "titlebar" => self.custom_titlebar = value == "true",
                     _ => {}
@@ -500,11 +541,8 @@ impl State {
             .collect()
     }
 
-    fn t(&self, en: &'static str, ar: &'static str) -> String {
-        match self.lang {
-            Lang::En => en.to_string(),
-            Lang::Ar => ar.to_string(),
-        }
+    fn t(&self, key: &'static str) -> &'static str {
+        i18n::localize(self.lang.as_str(), key)
     }
 
     fn load_cached_rates(&mut self) {
@@ -606,7 +644,7 @@ impl State {
         let Some(tag) = self.update_tag.clone() else {
             return;
         };
-        self.update_status = self.t("Downloading update…", "جار تنزيل التحديث…").to_string();
+        self.update_status = self.t("Downloading update…").to_string();
         cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
             let mut cx = (*cx).clone();
             async move {
@@ -830,7 +868,7 @@ impl Render for State {
 
         if !self.update_started {
             self.update_started = true;
-            self.update_status = self.t("Checking…", "جار التحقق…").to_string();
+            self.update_status = self.t("Checking…").to_string();
             self.spawn_update_check(cx);
             self.spawn_rates_refresh(cx);
         }
@@ -1215,8 +1253,8 @@ impl Render for State {
         // --- tab bar ---
         let mut tab_buttons: Vec<Stateful<Div>> = Vec::new();
         for (label, tab) in [
-            (self.t("Converter", "المحول"), Tab::Converter),
-            (self.t("Calculator", "الآلة الحاسبة"), Tab::Calculator),
+            (self.t("Converter"), Tab::Converter),
+            (self.t("Calculator"), Tab::Calculator),
         ] {
             let active = self.page == Page::Tabs && self.tab == tab;
             let btn = div()
@@ -1381,7 +1419,7 @@ impl Render for State {
         {
             let row = div()
                 .flex()
-                .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
+                .when(self.lang.is_rtl(), |this| this.flex_row_reverse())
                 .w_full()
                 .items_center()
                 .justify_between()
@@ -1396,16 +1434,13 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .when(self.lang == Lang::Ar, |this| this.text_right())
-                        .child(div().child(self.t("Theme", "المظهر")))
+                        .when(self.lang.is_rtl(), |this| this.text_right())
+                        .child(div().child(self.t("Theme")))
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(c_sub)
-                                .child(self.t(
-                                        "System follows the Windows appearance",
-                                        "النظام يتبع مظهر ويندوز",
-                                    )),
+                                .child(self.t("System follows the Windows appearance")),
                         ),
                 )
                 .child(
@@ -1435,9 +1470,9 @@ impl Render for State {
                             cx.notify();
                         }))
                         .child(match self.theme {
-                            ThemeMode::System => self.t("System", "النظام"),
-                            ThemeMode::Dark => self.t("Dark", "داكن"),
-                            ThemeMode::Light => self.t("Light", "فاتح"),
+                            ThemeMode::System => self.t("System"),
+                            ThemeMode::Dark => self.t("Dark"),
+                            ThemeMode::Light => self.t("Light"),
                         }),
                 );
             settings_rows.push(row);
@@ -1445,7 +1480,7 @@ impl Render for State {
         {
             let row = div()
                 .flex()
-                .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
+                .when(self.lang.is_rtl(), |this| this.flex_row_reverse())
                 .w_full()
                 .items_center()
                 .justify_between()
@@ -1460,13 +1495,13 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .when(self.lang == Lang::Ar, |this| this.text_right())
-                        .child(div().child(self.t("Accent color", "لون التمييز")))
+                        .when(self.lang.is_rtl(), |this| this.text_right())
+                        .child(div().child(self.t("Accent color")))
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(c_sub)
-                                .child(self.t("Selection and primary buttons", "لون التحديد والأزرار الرئيسية")),
+                                .child(self.t("Selection and primary buttons")),
                         ),
                 )
                 .child(
@@ -1490,10 +1525,10 @@ impl Render for State {
                             cx.notify();
                         }))
                         .child(match self.accent {
-                            Accent::Blue => self.t("Blue", "أزرق"),
-                            Accent::Rust => self.t("Rust", "صدأ"),
-                            Accent::Green => self.t("Green", "أخضر"),
-                            Accent::Violet => self.t("Violet", "بنفسجي"),
+                            Accent::Blue => self.t("Blue"),
+                            Accent::Rust => self.t("Rust"),
+                            Accent::Green => self.t("Green"),
+                            Accent::Violet => self.t("Violet"),
                         }),
                 );
             settings_rows.push(row);
@@ -1509,7 +1544,7 @@ impl Render for State {
                 .rounded_md()
                 .bg(c_panel)
                 .p_3()
-                .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
+                .when(self.lang.is_rtl(), |this| this.flex_row_reverse())
                 .child(
                     div()
                         .flex()
@@ -1517,21 +1552,18 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .when(self.lang == Lang::Ar, |this| this.text_right())
+                        .when(self.lang.is_rtl(), |this| this.text_right())
                         .child(
                             div()
                                  
-                                .child(self.t("Default base currency", "العملة الأساسية الافتراضية")),
+                                .child(self.t("Default base currency")),
                         )
                         .child(
                             div()
                                  
                                 .text_sm()
                                 .text_color(c_sub)
-                                .child(self.t(
-                                        "Or click a row on the Converter tab",
-                                        "أو انقر صفا في تبويب المحول",
-                                    )),
+                                .child(self.t("Or click a row on the Converter tab")),
                         ),
                 )
                 .child(
@@ -1557,83 +1589,108 @@ impl Render for State {
                 );
             settings_rows.push(row);
         }
-        let mut toggles: Vec<(&str, String, String, bool)> = vec![
+        {
+            let row = div()
+                .flex()
+                .when(self.lang.is_rtl(), |this| this.flex_row_reverse())
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .rounded_md()
+                .bg(c_panel)
+                .p_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .when(self.lang.is_rtl(), |this| this.text_right())
+                        .child(div().child(self.t("Language")))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(c_sub)
+                                .when(self.lang.is_rtl(), |this| this.text_right())
+                                .child(self.t("Interface language")),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("set-language")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .bg(c_accent)
+                        .text_color(rgb(0xffffff))
+                        .hover(|s| s.bg(c_accent_hover))
+                        .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
+                            let idx = Lang::ALL
+                                .iter()
+                                .position(|l| *l == this.lang)
+                                .unwrap_or(0);
+                            this.lang = Lang::ALL[(idx + 1) % Lang::ALL.len()];
+                            this.save_settings();
+                            cx.notify();
+                        }))
+                        .child(self.lang.endonym()),
+                );
+            settings_rows.push(row);
+        }
+        let mut toggles: Vec<(&str, &str, &str, bool)> = vec![
             (
                 "animations",
-                self.t("Animations", "الحركات"),
-                self.t(
-                    "Fade transitions between tabs and rows",
-                    "تلاشي الانتقالات بين التبويبات والصفوف",
-                ),
+                self.t("Animations"),
+                self.t("Fade transitions between tabs and rows"),
                 self.animations,
             ),
             (
                 "all",
-                self.t("All currencies", "كل العملات"),
-                self.t(
-                    "Off shows only the pinned shortlist (majors + Middle East)",
-                    "إيقاف يعرض القائمة المختصرة المثبتة فقط (الرئيسية + الشرق الأوسط)",
-                ),
+                self.t("All currencies"),
+                self.t("Off shows only the pinned shortlist (majors + Middle East)"),
                 self.show_all,
             ),
             (
                 "trim",
-                self.t("Trim trailing zeros", "قص الأصفار الزائدة"),
-                self.t("Show 12.5 instead of 12.50", "عرض 12.5 بدل 12.50"),
+                self.t("Trim trailing zeros"),
+                self.t("Show 12.5 instead of 12.50"),
                 self.trim_zeros,
             ),
             (
                 "window",
-                self.t("Remember window", "تذكر النافذة"),
-                self.t(
-                    "Reopen on the same tab and window position",
-                    "إعادة الفتح على نفس التبويب وموضع النافذة",
-                ),
+                self.t("Remember window"),
+                self.t("Reopen on the same tab and window position"),
                 self.remember_window,
             ),
             (
                 "autoupdate",
-                self.t("Auto update", "التحديث التلقائي"),
-                self.t(
-                    "Download and install new versions automatically",
-                    "تنزيل الإصدارات الجديدة وتثبيتها تلقائيًا",
-                ),
+                self.t("Auto update"),
+                self.t("Download and install new versions automatically"),
                 self.auto_update,
             ),
             (
                 "liverates",
-                self.t("Live rates", "الأسعار المباشرة"),
-                self.t(
-                    "Refresh exchange rates online on launch; bundled snapshot when offline",
-                    "تحديث أسعار الصرف عبر الإنترنت عند التشغيل؛ اللقطة المدمجة دون اتصال",
-                ),
+                self.t("Live rates"),
+                self.t("Refresh exchange rates online on launch; bundled snapshot when offline"),
                 self.live_rates,
-            ),
-            (
-                "language",
-                self.t("Arabic interface", "الواجهة العربية"),
-                self.t(
-                    "Switch the whole app to Arabic",
-                    "تحويل التطبيق بالكامل إلى العربية",
-                ),
-                self.lang == Lang::Ar,
             ),
         ];
         if cfg!(target_os = "linux") {
             toggles.push((
                 "titlebar",
-                self.t("Window controls", "عناصر التحكم في النافذة"),
-                self.t(
-                    "Draw minimize and close buttons in the app",
-                    "رسم أزرار التصغير والإغلاق داخل التطبيق",
-                ),
+                self.t("Window controls"),
+                self.t("Draw minimize and close buttons in the app"),
                 self.custom_titlebar,
             ));
         }
         for (key, label, sub, on) in toggles {
             let row = div()
                 .flex()
-                .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
+                .when(self.lang.is_rtl(), |this| this.flex_row_reverse())
                  
                 .w_full()
                 .items_center()
@@ -1649,13 +1706,13 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .child(div().when(self.lang == Lang::Ar, |this| this.text_right()).child(label))
+                        .child(div().when(self.lang.is_rtl(), |this| this.text_right()).child(label))
                         .child(
                             div()
                                  
                                 .text_sm()
                                 .text_color(c_sub)
-                                .when(self.lang == Lang::Ar, |this| this.text_right())
+                                .when(self.lang.is_rtl(), |this| this.text_right())
                                 .child(sub),
                         ),
                 )
@@ -1681,13 +1738,6 @@ impl Render for State {
                                     if this.live_rates {
                                         this.spawn_rates_refresh(cx);
                                     }
-                                }
-                                "language" => {
-                                    this.lang = if this.lang == Lang::Ar {
-                                        Lang::En
-                                    } else {
-                                        Lang::Ar
-                                    };
                                 }
                                 "titlebar" => this.custom_titlebar = !this.custom_titlebar,
                                 _ => this.trim_zeros = !this.trim_zeros,
@@ -1851,11 +1901,7 @@ impl Render for State {
                         this.picker_region = region;
                         cx.notify();
                     }))
-                    .child(if self.lang == Lang::Ar {
-                        region.ar_label()
-                    } else {
-                        region.as_str().to_string()
-                    }),
+                    .child(self.t(region.as_str())),
             );
         }
 
@@ -1868,21 +1914,21 @@ impl Render for State {
         let about_content = {
             let mut about_rows: Vec<Div> = Vec::new();
             for (k, v) in [
-                (self.t("Version", "الإصدار").to_string(), env!("CARGO_PKG_VERSION").to_string()),
+                (self.t("Version").to_string(), env!("CARGO_PKG_VERSION").to_string()),
                 (
-                    self.t("Rates snapshot", "لقطة الأسعار").to_string(),
+                    self.t("Rates snapshot").to_string(),
                     format!(
                         "{} · {} {}",
                         self.rates_date,
                         RATES_PER_EUR.len(),
-                        self.t("currencies", "عملة")
+                        self.t("currencies")
                     ),
                 ),
             ] {
                 about_rows.push(
                     div()
                         .flex()
-                        .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
+                        .when(self.lang.is_rtl(), |this| this.flex_row_reverse())
                         .w_full()
                         .items_center()
                         .justify_between()
@@ -1907,7 +1953,7 @@ impl Render for State {
                     div()
                         .text_lg()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.t("About", "حول التطبيق")),
+                        .child(self.t("About")),
                 )
                 .child(
                     div()
@@ -1918,12 +1964,9 @@ impl Render for State {
                             div()
                                 .text_sm()
                                 .text_color(c_sub)
-                                .when(self.lang == Lang::Ar, |this| this.text_right())
+                                .when(self.lang.is_rtl(), |this| this.text_right())
                                 .child(
-                                    self.t(
-                                    "Offline calculator and currency converter for Windows and Linux. No account and no internet needed.",
-                                    "آلة حاسبة ومحوّل عملات دون اتصال لويندوز ولينكس. لا حاجة لحساب أو إنترنت.",
-                                ),
+                                    self.t("Offline calculator and currency converter for Windows and Linux. No account and no internet needed."),
                                 ),
                         ),
                 )
@@ -1945,7 +1988,7 @@ impl Render for State {
                                 .flex_1()
                                 .min_w_0()
                                 .gap_1()
-                                .child(div().child(self.t("Updates", "التحديثات")))
+                                .child(div().child(self.t("Updates")))
                                 .child(
                                     div()
                                         .text_sm()
@@ -1975,24 +2018,24 @@ impl Render for State {
                                         }
                                         return;
                                     }
-                                    if this.update_status == this.t("Checking…", "جار التحقق…")
-                                        || this.update_status == this.t("Downloading update…", "جار تنزيل التحديث…")
+                                    if this.update_status == this.t("Checking…")
+                                        || this.update_status == this.t("Downloading update…")
                                     {
                                         return;
                                     }
-                                    this.update_status = this.t("Checking…", "جار التحقق…").to_string();
+                                    this.update_status = this.t("Checking…").to_string();
                                     cx.notify();
                                     this.spawn_update_check(cx);
                                 }))
                                 .child(
-                                    if self.update_status == self.t("Checking…", "جار التحقق…") {
-                                        self.t("Checking…", "جار التحقق…")
+                                    if self.update_status == self.t("Checking…") {
+                                        self.t("Checking…")
                                     } else if self.update_tag.is_some() && self.auto_update {
-                                        self.t("Update", "تحديث")
+                                        self.t("Update")
                                     } else if self.update_tag.is_some() {
-                                        self.t("Download", "تنزيل")
+                                        self.t("Download")
                                     } else {
-                                        self.t("Check", "تحقق")
+                                        self.t("Check")
                                     },
                                 ),
                         ),
@@ -2029,16 +2072,16 @@ impl Render for State {
                         .rounded_md()
                         .bg(c_panel)
                         .p_3()
-                        .child(div().child(self.t("What's new", "ما الجديد")))
+                        .child(div().child(self.t("What's new")))
                         .children(
                             CHANGELOG
                                 .iter()
-                                .map(|(ver, en, ar)| {
-                                    let text = if self.lang == Lang::Ar { ar } else { en };
+                                .map(|(ver, en, _ar)| {
+                                    let text = self.t(en);
                                     div()
                                         .text_sm()
                                         .text_color(c_sub)
-                                .when(self.lang == Lang::Ar, |this| this.text_right())
+                                .when(self.lang.is_rtl(), |this| this.text_right())
                                         .child(format!("{ver} — {text}"))
                                 })
                                 .collect::<Vec<_>>(),
@@ -2048,10 +2091,7 @@ impl Render for State {
                     div()
                         .text_sm()
                         .text_color(c_sub)
-                        .child(self.t(
-                                "Built with Rust + GPUI · Rates: ExchangeRate-API snapshot",
-                                "مصنوع ب Rust + GPUI · الأسعار: لقطة ExchangeRate-API",
-                            )),
+                        .child(self.t("Built with Rust + GPUI · Rates: ExchangeRate-API snapshot")),
                 )
         };
 
@@ -2129,7 +2169,7 @@ impl Render for State {
                                             .text_color(c_sub)
                                             .child(format!(
                                     "{} · {}",
-                                    self.t("Rates", "الأسعار"),
+                                    self.t("Rates"),
                                     rate_date_label(&self.rates_date, self.lang)
                                 )),
                                     )
@@ -2236,7 +2276,7 @@ impl Render for State {
                                                         .child(
                                                             div().child(
                                                                 if self.picker_query.is_empty() {
-                                                                    self.t("Search code or region…", "ابحث بالرمز أو المنطقة…")
+                                                                    self.t("Search code or region…")
                                                                         .to_string()
                                                                 } else {
                                                                     self.picker_query.clone()
@@ -2377,8 +2417,8 @@ impl Render for State {
                              
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .when(self.lang == Lang::Ar, |this| this.text_right())
-                            .child(self.t("Settings", "الإعدادات")),
+                            .when(self.lang.is_rtl(), |this| this.text_right())
+                            .child(self.t("Settings")),
                     )
                     .child(
                         div()
@@ -2396,7 +2436,7 @@ impl Render for State {
                         div()
                             .flex()
                             .flex_row()
-                            .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
+                            .when(self.lang.is_rtl(), |this| this.flex_row_reverse())
                             .w_full()
                             .items_center()
                             .justify_between()
@@ -2406,11 +2446,8 @@ impl Render for State {
                                 div()
                                     .text_sm()
                                     .text_color(c_sub)
-                                    .when(self.lang == Lang::Ar, |this| this.text_right())
-                                    .child(self.t(
-                                    "Ctrl+Tab tabs · Esc clear · click a rate to copy",
-                                    "تبديل التبويبات Ctrl+Tab · مسح Esc · انسخ السعر بالنقر",
-                                )),
+                                    .when(self.lang.is_rtl(), |this| this.text_right())
+                                    .child(self.t("Ctrl+Tab tabs · Esc clear · click a rate to copy")),
                             )
                             .child({
                                 let armed = self.reset_armed;
@@ -2457,9 +2494,9 @@ impl Render for State {
                                         },
                                     ))
                                     .child(if armed {
-                                        self.t("Click again to reset", "انقر مرة أخرى لإعادة التعيين")
+                                        self.t("Click again to reset")
                                     } else {
-                                        self.t("Reset to defaults", "إعادة التعيين إلى الافتراضي")
+                                        self.t("Reset to defaults")
                                     })
                             }),
                     )
@@ -2545,7 +2582,7 @@ impl Render for State {
                                                         .child(
                                                             div().child(
                                                                 if self.picker_query.is_empty() {
-                                                                    self.t("Search code or region…", "ابحث بالرمز أو المنطقة…")
+                                                                    self.t("Search code or region…")
                                                                         .to_string()
                                                                 } else {
                                                                     self.picker_query.clone()
@@ -2616,7 +2653,7 @@ impl Render for State {
                              
                             .text_sm()
                             .text_color(c_sub)
-                            .child(self.t("Saved automatically on this PC.", "يحفظ تلقائيا على هذا الجهاز")),
+                            .child(self.t("Saved automatically on this PC.")),
                     )
             }
         };
@@ -2843,7 +2880,7 @@ impl Render for State {
             .text_color(c_text)
             .font_family(match self.lang {
                 Lang::Ar => "Noto Sans Arabic",
-                Lang::En => "Segoe UI Variable",
+                _ => "Segoe UI Variable",
             })
             .pl_4()
             .pr_4()
@@ -3327,10 +3364,7 @@ fn curl_bin() -> &'static str {
 fn check_latest_release(lang: Lang) -> (String, Option<String>) {
     let failed = || {
         (
-            match lang {
-                Lang::En => "Couldn't check for updates".to_string(),
-                Lang::Ar => "تعذّر التحقق من التحديثات".to_string(),
-            },
+            i18n::localize(lang.as_str(), "Couldn't check for updates").to_string(),
             None,
         )
     };
@@ -3359,18 +3393,16 @@ fn check_latest_release(lang: Lang) -> (String, Option<String>) {
     };
     if version_tuple(&tag) > version_tuple(env!("CARGO_PKG_VERSION")) {
         (
-            match lang {
-                Lang::En => format!("{tag} available"),
-                Lang::Ar => format!("{tag} متاح الآن"),
-            },
+            format!("{} {}", tag, i18n::localize(lang.as_str(), "available")),
             Some(tag),
         )
     } else {
         (
-            match lang {
-                Lang::En => format!("You're on the latest ({})", env!("CARGO_PKG_VERSION")),
-                Lang::Ar => format!("أنت على أحدث إصدار ({})", env!("CARGO_PKG_VERSION")),
-            },
+            format!(
+                "{} ({})",
+                i18n::localize(lang.as_str(), "You're on the latest"),
+                env!("CARGO_PKG_VERSION")
+            ),
             None,
         )
     }
