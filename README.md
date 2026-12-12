@@ -1,11 +1,11 @@
 # FXCalc
 
-An offline calculator with a currency converter, built in Rust with GPUI.
+An offline calculator with a currency converter and a scientific calculator, built in Rust with GPUI.
 No account, no API key, no internet needed — exchange rates are bundled.
 
-![FXCalc — offline calculator and currency converter](assets/fxcalc-hero.png)
-
-![FXCalc](assets/screenshot.png)
+| Converter | Calculator | Scientific |
+| --- | --- | --- |
+| ![FXCalc converter tab](assets/shot-converter.png) | ![FXCalc calculator tab](assets/shot-calculator.png) | ![FXCalc scientific tab](assets/shot-scientific.png) |
 
 - **Converter tab:** amount entry (keyboard or mini keypad — independent
   from the calculator), live board of all 165 bundled currencies with
@@ -16,11 +16,16 @@ No account, no API key, no internet needed — exchange rates are bundled.
   Americas / Asia / Africa / Oceania) that also filter the board, fade
   in/out, and click-outside to close. Scrolling is by mouse wheel.
 - **Calculator tab:** keypad + keyboard, `+ − × ÷`, parentheses, percent,
-  unary minus. Click the display to copy the current result. `Ctrl+Tab` switches tabs.
+  unary minus. Click the display to copy the current result.
+- **Scientific tab:** trig and inverse trig, `ln`/`log`, `√`, powers (`^`,
+  `x²`), factorial, `π`/`e`, `1/x`, `±`, with a Deg/Rad toggle.
+  `Ctrl+Tab` switches tabs.
 - **Settings (gear button, top-right):** theme (System/Dark/Light) and
-  accent color, default base currency, animations toggle, all-currencies
-  vs pinned shortlist, trim trailing zeros, and an optional "Remember
-  window" (reopens on the same tab and position). A "Reset to defaults"
+  accent color, interface language (14 languages — Arabic, Persian, and
+  Urdu are right-to-left), default base currency, animations toggle,
+  all-currencies vs pinned shortlist, trim trailing zeros, live-rates
+  refresh, optional auto-update, Linux window-controls toggle, and an
+  optional "Remember window" (reopens on the same tab and position). A "Reset to defaults"
   button at the bottom restores every setting. Settings save to
   `%APPDATA%\FXCalc\settings.txt` (the old RateCalc folder is still read
   as a fallback).
@@ -29,8 +34,7 @@ No account, no API key, no internet needed — exchange rates are bundled.
 - Rates: bundled snapshot dated **2026-12-10** (units per EUR) for offline
   use. On launch the app refreshes rates online from ExchangeRate-API and
   caches them next to settings; the header and About page show the date
-  actually in use. Turn this off in Settings -> Live rates. The bundled
-  snapshot is replaced with each release.
+  actually in use. Turn this off in Settings -> Live rates.
 
 ## Run
 
