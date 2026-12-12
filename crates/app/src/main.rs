@@ -70,6 +70,22 @@ impl RegionFilter {
         }
     }
 
+    fn ar_label(&self) -> String {
+        reverse_bidi_segments(self.as_str_ar())
+    }
+
+    fn as_str_ar(&self) -> &'static str {
+        match self {
+            Self::All => "الكل",
+            Self::MiddleEast => "الشرق الأوسط",
+            Self::Europe => "أوروبا",
+            Self::Americas => "الأمريكتان",
+            Self::Asia => "آسيا",
+            Self::Africa => "أفريقيا",
+            Self::Oceania => "أوقيانوسيا",
+        }
+    }
+
     const ALL: [Self; 7] = [
         Self::All,
         Self::MiddleEast,
@@ -86,6 +102,22 @@ enum Page {
     Tabs,
     Settings,
     About,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Lang {
+    #[default]
+    En,
+    Ar,
+}
+
+impl Lang {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Ar => "ar",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,6 +207,7 @@ struct State {
     update_tag: Option<String>,
     update_started: bool,
     auto_update: bool,
+    lang: Lang,
     live_rates: bool,
     rates_date: String,
     live_rate_values: Option<std::collections::HashMap<String, f64>>,
@@ -201,50 +234,106 @@ fn read_settings_text() -> Option<String> {
     std::fs::read_to_string(old_path).ok()
 }
 
+/// GPUI 0.2 paints shaped glyphs in logical order, so Arabic text comes out
+/// reversed (upstream bidi tracking: zed-industries/gpui#262). Until that is
+/// fixed, Arabic strings are segment-reversed before painting: word order
+/// flips and Arabic words are char-reversed, Latin/number runs stay intact.
+fn reverse_bidi_segments(s: &str) -> String {
+    s.split_whitespace()
+        .rev()
+        .map(|tok| {
+            if tok.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c)) {
+                tok.chars().rev().collect::<String>()
+            } else {
+                tok.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// An ISO date ("2026-12-10") shown as "10 Dec 2026" in the converter header.
-fn rate_date_label(iso: &str) -> String {
+fn rate_date_label(iso: &str, lang: Lang) -> String {
     let mut parts = iso.split('-');
     let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
         return iso.to_string();
     };
-    const MONTHS: [&str; 12] = [
+    const MONTHS_EN: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
+    const MONTHS_AR: [&str; 12] = [
+        "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+    ];
+    let months = match lang {
+        Lang::En => MONTHS_EN,
+        Lang::Ar => MONTHS_AR,
+    };
     let name = month
         .parse::<usize>()
         .ok()
-        .and_then(|i| MONTHS.get(i.wrapping_sub(1)))
+        .and_then(|i| months.get(i.wrapping_sub(1)))
         .copied()
         .unwrap_or("?");
     let day = day.trim_start_matches('0');
-    format!(
+    let label = format!(
         "{} {} {}",
         if day.is_empty() { "0" } else { day },
         name,
         year
-    )
+    );
+    match lang {
+        Lang::En => label,
+        Lang::Ar => reverse_bidi_segments(&label),
+    }
 }
 
 /// Short user-facing release notes shown on the About page, newest first.
-const CHANGELOG: &[(&str, &str)] = &[
+const CHANGELOG: &[(&str, &str, &str)] = &[
     (
         "v0.1.10",
         "Live rates refresh on launch; bundled snapshot works offline",
+        "تحديث الأسعار مباشرة عند التشغيل؛ النسخة المدمجة تعمل دون اتصال",
     ),
     (
         "v0.1.9",
         "Linux: resizable window and scrollable Settings; AppImage delta updates",
+        "لينكس: نافذة قابلة لتغيير الحجم وإعدادات قابلة للتمرير؛ تحديثات AppImage التفاضلية",
     ),
-    ("v0.1.8", "Fix: brief console flash on startup"),
+    (
+        "v0.1.8",
+        "Fix: brief console flash on startup",
+        "إصلاح: وميض وحدة تحكم قصير عند بدء التشغيل",
+    ),
     (
         "v0.1.7",
         "Click a converted rate to copy it; rates date in the header; reset to defaults",
+        "انقر على سعر محوّل لنسخه؛ تاريخ الأسعار في الترويسة؛ إعادة تعيين الإعدادات",
     ),
-    ("v0.1.6", "Linux window controls when the desktop gives no titlebar"),
-    ("v0.1.5", "Linux build fixes; AppImage added"),
-    ("v0.1.2", "Linux support, themes, optional auto-update"),
-    ("v0.1.1", "Window remembering and settings fixes"),
-    ("v0.1.0", "First release: calculator + currency converter"),
+    (
+        "v0.1.6",
+        "Linux window controls when the desktop gives no titlebar",
+        "أزرار نافذة لينكس عندما لا يوفر سطح المكتب شريط عنوان",
+    ),
+    (
+        "v0.1.5",
+        "Linux build fixes; AppImage added",
+        "إصلاحات بناء لينكس؛ إضافة AppImage",
+    ),
+    (
+        "v0.1.2",
+        "Linux support, themes, optional auto-update",
+        "دعم لينكس والسمات وتحديث تلقائي اختياري",
+    ),
+    (
+        "v0.1.1",
+        "Window remembering and settings fixes",
+        "تذكر النافذة وإصلاحات الإعدادات",
+    ),
+    (
+        "v0.1.0",
+        "First release: calculator + currency converter",
+        "أول إصدار: آلة حاسبة + محوّل عملات",
+    ),
 ];
 
 fn settings_path() -> Option<std::path::PathBuf> {
@@ -299,6 +388,7 @@ impl State {
             update_tag: None,
             update_started: false,
             auto_update: false,
+            lang: Lang::En,
             live_rates: true,
             rates_date: RATE_DATE.to_string(),
             live_rate_values: None,
@@ -308,6 +398,9 @@ impl State {
         };
         state.load_settings();
         state.load_cached_rates();
+        if state.lang == Lang::Ar {
+            state.update_status = "لم يتم التحقق بعد".to_string();
+        }
         state
     }
 
@@ -340,6 +433,9 @@ impl State {
                     "accent" => accent_str = Some(value.to_string()),
                     "auto_update" => self.auto_update = value == "true",
                     "live_rates" => self.live_rates = value == "true",
+                    "lang" => {
+                        self.lang = if value == "ar" { Lang::Ar } else { Lang::En };
+                    }
                     "titlebar" => self.custom_titlebar = value == "true",
                     _ => {}
                 }
@@ -389,7 +485,7 @@ impl State {
             Tab::Settings => "settings",
         };
         let text = format!(
-            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nauto_update={}\nlive_rates={}\ntitlebar={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
+            "base={}\nanimations={}\nshow_all={}\ntrim_zeros={}\ntheme={}\naccent={}\nauto_update={}\nlive_rates={}\nlang={}\ntitlebar={}\nremember={}\ntab={}\nwin_x={}\nwin_y={}\nwin_w={}\nwin_h={}\n",
             self.from,
             self.animations,
             self.show_all,
@@ -398,6 +494,7 @@ impl State {
             self.accent.as_str(),
             self.auto_update,
             self.live_rates,
+            self.lang.as_str(),
             self.custom_titlebar,
             self.remember_window,
             tab_name,
@@ -422,6 +519,13 @@ impl State {
                 (*code, value)
             })
             .collect()
+    }
+
+    fn t(&self, en: &'static str, ar: &'static str) -> String {
+        match self.lang {
+            Lang::En => en.to_string(),
+            Lang::Ar => reverse_bidi_segments(ar),
+        }
     }
 
     fn load_cached_rates(&mut self) {
@@ -473,12 +577,13 @@ impl State {
     }
 
     fn spawn_update_check(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
+        let lang = self.lang;
+        cx.spawn(move |entity: WeakEntity<State>, cx: &mut AsyncApp| {
             let mut cx = (*cx).clone();
             async move {
                 let (status, tag) = cx
                     .background_executor()
-                    .spawn(async move { check_latest_release() })
+                    .spawn(async move { check_latest_release(lang) })
                     .await;
                 let _ = entity.update(&mut cx, |this, cx| {
                     this.update_status = status;
@@ -522,7 +627,7 @@ impl State {
         let Some(tag) = self.update_tag.clone() else {
             return;
         };
-        self.update_status = "Downloading update…".to_string();
+        self.update_status = self.t("Downloading update…", "جار تنزيل التحديث…").to_string();
         cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
             let mut cx = (*cx).clone();
             async move {
@@ -578,6 +683,7 @@ impl State {
         self.accent = Accent::Blue;
         self.auto_update = false;
         self.live_rates = true;
+        self.lang = Lang::En;
         self.live_rate_values = None;
         self.rates_date = RATE_DATE.to_string();
         if let Some(p) = rates_cache_path() {
@@ -745,7 +851,7 @@ impl Render for State {
 
         if !self.update_started {
             self.update_started = true;
-            self.update_status = "Checking…".to_string();
+            self.update_status = self.t("Checking…", "جار التحقق…").to_string();
             self.spawn_update_check(cx);
             self.spawn_rates_refresh(cx);
         }
@@ -1126,7 +1232,10 @@ impl Render for State {
 
         // --- tab bar ---
         let mut tab_buttons: Vec<Stateful<Div>> = Vec::new();
-        for (label, tab) in [("Converter", Tab::Converter), ("Calculator", Tab::Calculator)] {
+        for (label, tab) in [
+            (self.t("Converter", "المحول"), Tab::Converter),
+            (self.t("Calculator", "الآلة الحاسبة"), Tab::Calculator),
+        ] {
             let active = self.page == Page::Tabs && self.tab == tab;
             let btn = div()
                 .id(SharedString::from(format!("tab-{label}")))
@@ -1301,12 +1410,15 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .child(div().child("Theme"))
+                        .child(div().child(self.t("Theme", "المظهر")))
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(c_sub)
-                                .child("System follows the Windows appearance"),
+                                .child(self.t(
+                                        "System follows the Windows appearance",
+                                        "النظام يتبع مظهر ويندوز",
+                                    )),
                         ),
                 )
                 .child(
@@ -1336,9 +1448,9 @@ impl Render for State {
                             cx.notify();
                         }))
                         .child(match self.theme {
-                            ThemeMode::System => "System",
-                            ThemeMode::Dark => "Dark",
-                            ThemeMode::Light => "Light",
+                            ThemeMode::System => self.t("System", "النظام"),
+                            ThemeMode::Dark => self.t("Dark", "داكن"),
+                            ThemeMode::Light => self.t("Light", "فاتح"),
                         }),
                 );
             settings_rows.push(row);
@@ -1446,49 +1558,76 @@ impl Render for State {
                 );
             settings_rows.push(row);
         }
-        let mut toggles: Vec<(&str, &str, &str, bool)> = vec![
+        let mut toggles: Vec<(&str, String, String, bool)> = vec![
             (
                 "animations",
-                "Animations",
-                "Fade transitions between tabs and rows",
+                self.t("Animations", "الحركات"),
+                self.t(
+                    "Fade transitions between tabs and rows",
+                    "تلاشي الانتقالات بين التبويبات والصفوف",
+                ),
                 self.animations,
             ),
             (
                 "all",
-                "All currencies",
-                "Off shows only the pinned shortlist (majors + Middle East)",
+                self.t("All currencies", "كل العملات"),
+                self.t(
+                    "Off shows only the pinned shortlist (majors + Middle East)",
+                    "إيقاف يعرض القائمة المختصرة المثبتة فقط (الرئيسية + الشرق الأوسط)",
+                ),
                 self.show_all,
             ),
             (
                 "trim",
-                "Trim trailing zeros",
-                "Show 12.5 instead of 12.50",
+                self.t("Trim trailing zeros", "قص الأصفار الزائدة"),
+                self.t("Show 12.5 instead of 12.50", "عرض 12.5 بدل 12.50"),
                 self.trim_zeros,
             ),
             (
                 "window",
-                "Remember window",
-                "Reopen on the same tab and window position",
+                self.t("Remember window", "تذكر النافذة"),
+                self.t(
+                    "Reopen on the same tab and window position",
+                    "إعادة الفتح على نفس التبويب وموضع النافذة",
+                ),
                 self.remember_window,
             ),
             (
                 "autoupdate",
-                "Auto update",
-                "Download and install new versions automatically",
+                self.t("Auto update", "التحديث التلقائي"),
+                self.t(
+                    "Download and install new versions automatically",
+                    "تنزيل الإصدارات الجديدة وتثبيتها تلقائيًا",
+                ),
                 self.auto_update,
             ),
             (
                 "liverates",
-                "Live rates",
-                "Refresh exchange rates online on launch; bundled snapshot when offline",
+                self.t("Live rates", "الأسعار المباشرة"),
+                self.t(
+                    "Refresh exchange rates online on launch; bundled snapshot when offline",
+                    "تحديث أسعار الصرف عبر الإنترنت عند التشغيل؛ اللقطة المدمجة دون اتصال",
+                ),
                 self.live_rates,
+            ),
+            (
+                "language",
+                self.t("Arabic interface", "الواجهة العربية"),
+                self.t(
+                    "Switch the whole app to Arabic",
+                    "تحويل التطبيق بالكامل إلى العربية",
+                ),
+                self.lang == Lang::Ar,
             ),
         ];
         if cfg!(target_os = "linux") {
             toggles.push((
                 "titlebar",
-                "Window controls",
-                "Draw minimize and close buttons in the app",
+                self.t("Window controls", "عناصر التحكم في النافذة"),
+                self.t(
+                    "Draw minimize and close buttons in the app",
+                    "رسم أزرار التصغير والإغلاق داخل التطبيق",
+                ),
                 self.custom_titlebar,
             ));
         }
@@ -1541,6 +1680,13 @@ impl Render for State {
                                     if this.live_rates {
                                         this.spawn_rates_refresh(cx);
                                     }
+                                }
+                                "language" => {
+                                    this.lang = if this.lang == Lang::Ar {
+                                        Lang::En
+                                    } else {
+                                        Lang::Ar
+                                    };
                                 }
                                 "titlebar" => this.custom_titlebar = !this.custom_titlebar,
                                 _ => this.trim_zeros = !this.trim_zeros,
@@ -1703,7 +1849,11 @@ impl Render for State {
                         this.picker_region = region;
                         cx.notify();
                     }))
-                    .child(region.as_str()),
+                    .child(if self.lang == Lang::Ar {
+                        region.ar_label()
+                    } else {
+                        region.as_str().to_string()
+                    }),
             );
         }
 
@@ -1716,10 +1866,15 @@ impl Render for State {
         let about_content = {
             let mut about_rows: Vec<Div> = Vec::new();
             for (k, v) in [
-                ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
+                (self.t("Version", "الإصدار").to_string(), env!("CARGO_PKG_VERSION").to_string()),
                 (
-                    "Rates snapshot".to_string(),
-                    format!("{} · {} currencies", self.rates_date, RATES_PER_EUR.len()),
+                    self.t("Rates snapshot", "لقطة الأسعار").to_string(),
+                    format!(
+                        "{} · {} {}",
+                        self.rates_date,
+                        RATES_PER_EUR.len(),
+                        self.t("currencies", "عملة")
+                    ),
                 ),
             ] {
                 about_rows.push(
@@ -1749,7 +1904,7 @@ impl Render for State {
                     div()
                         .text_lg()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("About"),
+                        .child(self.t("About", "حول التطبيق")),
                 )
                 .child(
                     div()
@@ -1761,7 +1916,10 @@ impl Render for State {
                                 .text_sm()
                                 .text_color(c_sub)
                                 .child(
+                                    self.t(
                                     "Offline calculator and currency converter for Windows and Linux. No account and no internet needed.",
+                                    "آلة حاسبة ومحوّل عملات دون اتصال لويندوز ولينكس. لا حاجة لحساب أو إنترنت.",
+                                ),
                                 ),
                         ),
                 )
@@ -1783,7 +1941,7 @@ impl Render for State {
                                 .flex_1()
                                 .min_w_0()
                                 .gap_1()
-                                .child(div().child("Updates"))
+                                .child(div().child(self.t("Updates", "التحديثات")))
                                 .child(
                                     div()
                                         .text_sm()
@@ -1813,24 +1971,24 @@ impl Render for State {
                                         }
                                         return;
                                     }
-                                    if this.update_status == "Checking…"
-                                        || this.update_status == "Downloading update…"
+                                    if this.update_status == this.t("Checking…", "جار التحقق…")
+                                        || this.update_status == this.t("Downloading update…", "جار تنزيل التحديث…")
                                     {
                                         return;
                                     }
-                                    this.update_status = "Checking…".to_string();
+                                    this.update_status = this.t("Checking…", "جار التحقق…").to_string();
                                     cx.notify();
                                     this.spawn_update_check(cx);
                                 }))
                                 .child(
-                                    if self.update_status == "Checking…" {
-                                        "Checking…"
+                                    if self.update_status == self.t("Checking…", "جار التحقق…") {
+                                        self.t("Checking…", "جار التحقق…")
                                     } else if self.update_tag.is_some() && self.auto_update {
-                                        "Update"
+                                        self.t("Update", "تحديث")
                                     } else if self.update_tag.is_some() {
-                                        "Download"
+                                        self.t("Download", "تنزيل")
                                     } else {
-                                        "Check"
+                                        self.t("Check", "تحقق")
                                     },
                                 ),
                         ),
@@ -1867,11 +2025,16 @@ impl Render for State {
                         .rounded_md()
                         .bg(c_panel)
                         .p_3()
-                        .child(div().child("What's new"))
+                        .child(div().child(self.t("What's new", "ما الجديد")))
                         .children(
                             CHANGELOG
                                 .iter()
-                                .map(|(ver, text)| {
+                                .map(|(ver, en, ar)| {
+                                    let text = if self.lang == Lang::Ar {
+                                        reverse_bidi_segments(ar)
+                                    } else {
+                                        en.to_string()
+                                    };
                                     div()
                                         .text_sm()
                                         .text_color(c_sub)
@@ -1884,7 +2047,10 @@ impl Render for State {
                     div()
                         .text_sm()
                         .text_color(c_sub)
-                        .child("Built with Rust + GPUI · Rates: ExchangeRate-API snapshot"),
+                        .child(self.t(
+                                "Built with Rust + GPUI · Rates: ExchangeRate-API snapshot",
+                                "مصنوع ب Rust + GPUI · الأسعار: لقطة ExchangeRate-API",
+                            )),
                 )
         };
 
@@ -1960,7 +2126,11 @@ impl Render for State {
                                             .pr_1()
                                             .text_sm()
                                             .text_color(c_sub)
-                                            .child(format!("Rates · {}", rate_date_label(&self.rates_date))),
+                                            .child(format!(
+                                    "{} · {}",
+                                    self.t("Rates", "الأسعار"),
+                                    rate_date_label(&self.rates_date, self.lang)
+                                )),
                                     )
                              )
                             .child(
@@ -2065,7 +2235,7 @@ impl Render for State {
                                                         .child(
                                                             div().child(
                                                                 if self.picker_query.is_empty() {
-                                                                    "Search code or region…"
+                                                                    self.t("Search code or region…", "ابحث بالرمز أو المنطقة…")
                                                                         .to_string()
                                                                 } else {
                                                                     self.picker_query.clone()
@@ -2206,7 +2376,7 @@ impl Render for State {
                              
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Settings"),
+                            .child(self.t("Settings", "الإعدادات")),
                     )
                     .child(
                         div()
@@ -2280,9 +2450,9 @@ impl Render for State {
                                         },
                                     ))
                                     .child(if armed {
-                                        "Click again to reset"
+                                        self.t("Click again to reset", "انقر مرة أخرى لإعادة التعيين")
                                     } else {
-                                        "Reset to defaults"
+                                        self.t("Reset to defaults", "إعادة التعيين إلى الافتراضي")
                                     })
                             }),
                     )
@@ -2368,7 +2538,7 @@ impl Render for State {
                                                         .child(
                                                             div().child(
                                                                 if self.picker_query.is_empty() {
-                                                                    "Search code or region…"
+                                                                    self.t("Search code or region…", "ابحث بالرمز أو المنطقة…")
                                                                         .to_string()
                                                                 } else {
                                                                     self.picker_query.clone()
@@ -3144,8 +3314,16 @@ fn curl_bin() -> &'static str {
     }
 }
 
-fn check_latest_release() -> (String, Option<String>) {
-    let failed = || ("Couldn't check for updates".to_string(), None);
+fn check_latest_release(lang: Lang) -> (String, Option<String>) {
+    let failed = || {
+        (
+            match lang {
+                Lang::En => "Couldn't check for updates".to_string(),
+                Lang::Ar => "تعذّر التحقق من التحديثات".to_string(),
+            },
+            None,
+        )
+    };
     #[cfg(windows)]
     use std::os::windows::process::CommandExt;
     let mut cmd = std::process::Command::new(curl_bin());
@@ -3170,10 +3348,19 @@ fn check_latest_release() -> (String, Option<String>) {
         return failed();
     };
     if version_tuple(&tag) > version_tuple(env!("CARGO_PKG_VERSION")) {
-        (format!("{tag} available"), Some(tag))
+        (
+            match lang {
+                Lang::En => format!("{tag} available"),
+                Lang::Ar => format!("{tag} متاح الآن"),
+            },
+            Some(tag),
+        )
     } else {
         (
-            format!("You're on the latest ({})", env!("CARGO_PKG_VERSION")),
+            match lang {
+                Lang::En => format!("You're on the latest ({})", env!("CARGO_PKG_VERSION")),
+                Lang::Ar => format!("أنت على أحدث إصدار ({})", env!("CARGO_PKG_VERSION")),
+            },
             None,
         )
     }
