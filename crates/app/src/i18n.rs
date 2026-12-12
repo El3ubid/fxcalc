@@ -1,6 +1,39 @@
 /// UI string lookup by English source key. Unknown keys and English fall
 /// back to the key itself, so new English strings work before translation.
 pub fn localize(lang: &str, key: &'static str) -> &'static str {
+    if key == "ON" {
+        return match lang {
+            "ar" => "مفعّل",
+            "fr" => "Activé",
+            "es" => "Activado",
+            "de" => "An",
+            "it" => "Attivo",
+            "pt" => "Ativo",
+            _ => "ON",
+        };
+    }
+    if key == "OFF" {
+        return match lang {
+            "ar" => "مغلق",
+            "fr" => "Désactivé",
+            "es" => "Desactivado",
+            "de" => "Aus",
+            "it" => "Spento",
+            "pt" => "Inativo",
+            _ => "OFF",
+        };
+    }
+    if key == "Search" {
+        return match lang {
+            "ar" => "ابحث",
+            "fr" => "Rechercher",
+            "es" => "Buscar",
+            "de" => "Suchen",
+            "it" => "Cerca",
+            "pt" => "Pesquisar",
+            _ => "Search",
+        };
+    }
     match lang {
         "ar" => match key {
             "About" => "حول التطبيق",

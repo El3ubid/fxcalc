@@ -939,16 +939,7 @@ impl Render for State {
                     c_border
                 })
                 .hover(move |s| {
-                    s.bg(c_hover).border_color(fc_hsla).shadow(vec![BoxShadow {
-                        color: Hsla {
-                            a: 0.45,
-                            ..fc_hsla
-                        },
-                        offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(12.0),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    }])
+                    s.bg(c_hover).border_color(fc_hsla)
                 })
                 .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
                     this.from = code.to_string();
@@ -1122,16 +1113,7 @@ impl Render for State {
                     .border_1()
                     .border_color(c_border)
                     .hover(|s| {
-                        s.border_color(c_accent_hsla).shadow(vec![BoxShadow {
-                            color: Hsla {
-                                a: 0.35,
-                                ..c_accent_hsla
-                            },
-                            offset: point(px(0.0), px(0.0)),
-                            blur_radius: px(12.0),
-                            spread_radius: px(0.0),
-                        inset: false,
-                        }])
+                        s.border_color(c_accent_hsla)
                     })
                     .active(|s| s.bg(c_accent_hover))
                     .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
@@ -1202,16 +1184,7 @@ impl Render for State {
                         .border_1()
                         .border_color(c_border)
                         .hover(|s| {
-                            s.border_color(c_accent_hsla).shadow(vec![BoxShadow {
-                                color: Hsla {
-                                    a: 0.35,
-                                    ..c_accent_hsla
-                                },
-                                offset: point(px(0.0), px(0.0)),
-                                blur_radius: px(12.0),
-                                spread_radius: px(0.0),
-                        inset: false,
-                            }])
+                            s.border_color(c_accent_hsla)
                         })
                         .active(|s| s.bg(c_accent_hover))
                         .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
@@ -1275,16 +1248,7 @@ impl Render for State {
                 .hover(move |s| {
                     s.bg(if active { c_accent_hover } else { c_hover })
                         .border_color(c_accent_hsla)
-                        .shadow(vec![BoxShadow {
-                            color: Hsla {
-                                a: 0.35,
-                                ..c_accent_hsla
-                            },
-                            offset: point(px(0.0), px(0.0)),
-                            blur_radius: px(12.0),
-                            spread_radius: px(0.0),
-                        inset: false,
-                        }])
+                        
                 })
                 .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
                     this.tab = tab;
@@ -1330,16 +1294,7 @@ impl Render for State {
                     c_hover
                 })
                 .border_color(c_accent_hsla)
-                .shadow(vec![BoxShadow {
-                    color: Hsla {
-                        a: 0.35,
-                        ..c_accent_hsla
-                    },
-                    offset: point(px(0.0), px(0.0)),
-                    blur_radius: px(12.0),
-                    spread_radius: px(0.0),
-                        inset: false,
-                }])
+                
             })
             .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                 this.page = Page::About;
@@ -1377,16 +1332,7 @@ impl Render for State {
                     c_hover
                 })
                 .border_color(c_accent_hsla)
-                .shadow(vec![BoxShadow {
-                    color: Hsla {
-                        a: 0.35,
-                        ..c_accent_hsla
-                    },
-                    offset: point(px(0.0), px(0.0)),
-                    blur_radius: px(12.0),
-                    spread_radius: px(0.0),
-                        inset: false,
-                }])
+                
             })
             .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                 this.page = Page::Settings;
@@ -1394,7 +1340,7 @@ impl Render for State {
                 this.picker_mounted = false;
                 cx.notify();
             }))
-            .child(div().child("⚙"));
+            .child(div().child("⚙︎"));
 
         let tabbar = div()
             .flex()
@@ -1440,6 +1386,7 @@ impl Render for State {
                             div()
                                 .text_sm()
                                 .text_color(c_sub)
+                                .when(self.lang.is_rtl(), |this| this.text_base())
                                 .child(self.t("System follows the Windows appearance")),
                         ),
                 )
@@ -1451,9 +1398,9 @@ impl Render for State {
                         .rounded_md()
                         .cursor_pointer()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .bg(c_accent)
-                        .text_color(rgb(0xffffff))
-                        .hover(|s| s.bg(c_accent_hover))
+                        .bg(c_btn)
+                        .text_color(c_text)
+                        .hover(|s| s.bg(c_hover))
                         .on_click(cx.listener(|this, _ev: &ClickEvent, w, cx| {
                             let idx = ThemeMode::ALL
                                 .iter()
@@ -1501,6 +1448,7 @@ impl Render for State {
                             div()
                                 .text_sm()
                                 .text_color(c_sub)
+                                .when(self.lang.is_rtl(), |this| this.text_base())
                                 .child(self.t("Selection and primary buttons")),
                         ),
                 )
@@ -1512,9 +1460,9 @@ impl Render for State {
                         .rounded_md()
                         .cursor_pointer()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .bg(c_accent)
-                        .text_color(rgb(0xffffff))
-                        .hover(|s| s.bg(c_accent_hover))
+                        .bg(c_btn)
+                        .text_color(c_text)
+                        .hover(|s| s.bg(c_hover))
                         .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                             let idx = Accent::ALL
                                 .iter()
@@ -1563,6 +1511,7 @@ impl Render for State {
                                  
                                 .text_sm()
                                 .text_color(c_sub)
+                                .when(self.lang.is_rtl(), |this| this.text_base())
                                 .child(self.t("Or click a row on the Converter tab")),
                         ),
                 )
@@ -1574,9 +1523,9 @@ impl Render for State {
                         .rounded_md()
                         .cursor_pointer()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .bg(c_accent)
-                        .text_color(rgb(0xffffff))
-                        .hover(|s| s.bg(c_accent_hover))
+                        .bg(c_btn)
+                        .text_color(c_text)
+                        .hover(|s| s.bg(c_hover))
                         .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                                                     if this.show_picker {
                             this.close_picker(cx);
@@ -1625,9 +1574,9 @@ impl Render for State {
                         .rounded_md()
                         .cursor_pointer()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .bg(c_accent)
-                        .text_color(rgb(0xffffff))
-                        .hover(|s| s.bg(c_accent_hover))
+                        .bg(c_btn)
+                        .text_color(c_text)
+                        .hover(|s| s.bg(c_hover))
                         .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                             let idx = Lang::ALL
                                 .iter()
@@ -1712,6 +1661,7 @@ impl Render for State {
                                  
                                 .text_sm()
                                 .text_color(c_sub)
+                                .when(self.lang.is_rtl(), |this| this.text_base())
                                 .when(self.lang.is_rtl(), |this| this.text_right())
                                 .child(sub),
                         ),
@@ -1751,7 +1701,7 @@ impl Render for State {
                             this.save_settings();
                             cx.notify();
                         }))
-                        .child(if on { "ON" } else { "OFF" }),
+                        .child(if on { self.t("ON") } else { self.t("OFF") }),
                 );
             settings_rows.push(row);
         }
@@ -1803,16 +1753,7 @@ impl Render for State {
                         c_border
                     })
                     .hover(move |s| {
-                        s.bg(c_hover).border_color(fc_hsla).shadow(vec![BoxShadow {
-                            color: Hsla {
-                                a: 0.45,
-                                ..fc_hsla
-                            },
-                            offset: point(px(0.0), px(0.0)),
-                            blur_radius: px(12.0),
-                            spread_radius: px(0.0),
-                        inset: false,
-                        }])
+                        s.bg(c_hover).border_color(fc_hsla)
                     })
                     .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
                         this.from = code.to_string();
@@ -2131,6 +2072,7 @@ impl Render for State {
                                     .w_full()
                                     .items_center()
                                     .justify_between()
+                                    .when(self.lang.is_rtl(), |this| this.flex_row_reverse())
                                     .child(
                                         div()
                                             .id("from-btn")
@@ -2271,7 +2213,7 @@ impl Render for State {
                                                         .child(
                                                             div().child(
                                                                 if self.picker_query.is_empty() {
-                                                                    self.t("Search code or region…")
+                                                                    self.t("Search")
                                                                         .to_string()
                                                                 } else {
                                                                     self.picker_query.clone()
@@ -2577,7 +2519,7 @@ impl Render for State {
                                                         .child(
                                                             div().child(
                                                                 if self.picker_query.is_empty() {
-                                                                    self.t("Search code or region…")
+                                                                    self.t("Search")
                                                                         .to_string()
                                                                 } else {
                                                                     self.picker_query.clone()
