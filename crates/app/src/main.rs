@@ -2834,7 +2834,11 @@ impl Render for State {
             .size_full()
             .bg(c_bg)
             .text_color(c_text)
-            .font_family("Segoe UI Variable")
+            .font_family(match self.lang {
+                Lang::Ar if cfg!(windows) => "Segoe UI",
+                Lang::Ar => "Noto Sans Arabic",
+                Lang::En => "Segoe UI Variable",
+            })
             .pl_4()
             .pr_4()
             .pb_4()
