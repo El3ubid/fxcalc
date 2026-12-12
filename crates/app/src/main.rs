@@ -224,7 +224,6 @@ struct State {
     calc_gen: u32,
     sci_gen: u32,
     sci_degrees: bool,
-    rate_history: Vec<(String, std::collections::HashMap<String, f64>)>,
     from: String,
     scroll: ScrollHandle,
     tab: Tab,
@@ -440,7 +439,6 @@ impl State {
             calc_gen: 0,
             sci_gen: 0,
             sci_degrees: true,
-            rate_history: Vec::new(),
             from: "USD".to_string(),
             scroll: ScrollHandle::new(),
             tab: Tab::Converter,
@@ -478,7 +476,6 @@ impl State {
         };
         state.load_settings();
         state.load_cached_rates();
-        state.load_rate_history();
         if state.lang != Lang::En {
             state.update_status = i18n::localize(state.lang.as_str(), "Not checked yet").to_string();
         }
@@ -632,29 +629,6 @@ impl State {
         }
     }
 
-    fn load_rate_history(&mut self) {
-        let mut history = load_rate_history_file();
-        let bundled: std::collections::HashMap<String, f64> = RATES_PER_EUR
-            .iter()
-            .map(|(c, r)| (c.to_string(), *r))
-            .collect();
-        if !history.iter().any(|(d, _)| d == RATE_DATE) {
-            history.push((RATE_DATE.to_string(), bundled));
-        }
-        if let Some((date, map)) = load_rates_cache() {
-            if !history.iter().any(|(d, _)| d == &date) {
-                history.push((date, map));
-            }
-        }
-        history.sort_by(|a, b| a.0.cmp(&b.0));
-        history.dedup_by(|a, b| a.0 == b.0);
-        if history.len() > 30 {
-            let excess = history.len() - 30;
-            history.drain(..excess);
-        }
-        self.rate_history = history;
-    }
-
     fn eval_app_expr(&self, expr: &str, degrees: bool) -> Result<f64, String> {
         let table = self.effective_rates();
         eval_expression_with_table_degrees(expr, &table, degrees)
@@ -737,13 +711,6 @@ impl State {
                 let _ = entity.update(&mut cx, |this, cx| {
                     if let Some((date, map)) = fetched {
                         if date > this.rates_date {
-                            this.rate_history.retain(|(d, _)| d != &date);
-                            this.rate_history.push((date.clone(), map.clone()));
-                            this.rate_history.sort_by(|a, b| a.0.cmp(&b.0));
-                            if this.rate_history.len() > 30 {
-                                let excess = this.rate_history.len() - 30;
-                                this.rate_history.drain(..excess);
-                            }
                             this.rates_date = date;
                             this.live_rate_values = Some(map);
                         }
@@ -821,17 +788,7 @@ impl State {
         if let Some(p) = rates_cache_path() {
             let _ = std::fs::remove_file(p);
         }
-        if let Some(p) = rates_history_path() {
-            let _ = std::fs::remove_file(p);
-        }
         self.sci_degrees = true;
-        self.rate_history = vec![(
-            RATE_DATE.to_string(),
-            RATES_PER_EUR
-                .iter()
-                .map(|(c, r)| (c.to_string(), *r))
-                .collect(),
-        )];
         self.custom_titlebar = cfg!(target_os = "linux");
         self.tab = Tab::Converter;
         self.page = Page::Tabs;
@@ -1082,12 +1039,6 @@ impl Render for State {
                 .as_ref()
                 .map(|(c, t)| c == code && t.elapsed() < Duration::from_millis(1300))
                 .unwrap_or(false);
-            let spark_values: Vec<f64> = self
-                .rate_history
-                .iter()
-                .filter_map(|(_, m)| m.get(code).copied())
-                .collect();
-            let spark_text = sparkline(&spark_values);
             let fc_hsla: Hsla = flag_color(code).into();
             let row = div()
                 .id(SharedString::from(format!("row-{code}")))
@@ -1157,15 +1108,6 @@ impl Render for State {
                         .child(currency_symbol(code)),
                 )
                 .child(div().flex_1())
-                .when(!spark_text.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .text_sm()
-                            .text_color(c_sub)
-                            .mr_2()
-                            .child(spark_text.clone()),
-                    )
-                })
                 .child({
                     // Clicking just the number copies it; clicking anywhere
                     // else on the row switches the base currency.
@@ -3546,87 +3488,6 @@ fn version_tuple(v: &str) -> (u64, u64, u64) {
 }
 
 
-fn rates_history_path() -> Option<std::path::PathBuf> {
-    settings_path()?.parent().map(|dir| dir.join("rates-history.jsonl"))
-}
-
-/// One dated rates snapshot per line (JSONL), oldest first, capped at 30.
-fn load_rate_history_file() -> Vec<(String, std::collections::HashMap<String, f64>)> {
-    let Ok(text) = std::fs::read_to_string(rates_history_path().unwrap_or_default()) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|line| {
-            let date = json_string_field(line, "date_iso")?;
-            let map = parse_rates_map(line);
-            if map.len() < 100 {
-                return None;
-            }
-            Some((date, map))
-        })
-        .collect()
-}
-
-fn rates_line(date: &str, map: &std::collections::HashMap<String, f64>) -> String {
-    let mut out = format!("{{\"date_iso\":\"{date}\",\"rates\":{{");
-    let mut first = true;
-    for (code, _) in RATES_PER_EUR {
-        if let Some(v) = map.get(*code) {
-            if !first {
-                out.push(',');
-            }
-            first = false;
-            out.push_str(&format!("\"{code}\":{v}"));
-        }
-    }
-    out.push_str("}}");
-    out
-}
-
-fn append_rate_history(date: &str, map: &std::collections::HashMap<String, f64>) {
-    let Some(path) = rates_history_path() else {
-        return;
-    };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let mut lines: Vec<String> = std::fs::read_to_string(&path)
-        .map(|t| t.lines().map(|l| l.to_string()).collect())
-        .unwrap_or_default();
-    let marker = format!("\"date_iso\":\"{date}\"");
-    if lines.iter().any(|l| l.contains(&marker)) {
-        return;
-    }
-    lines.push(rates_line(date, map));
-    if lines.len() > 30 {
-        let excess = lines.len() - 30;
-        lines.drain(..excess);
-    }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    let _ = std::fs::write(path, out);
-}
-
-/// Tiny block-character trend for one currency across the recorded history.
-fn sparkline(values: &[f64]) -> String {
-    if values.len() < 2 {
-        return String::new();
-    }
-    let min = values.iter().cloned().fold(f64::INFINITY, f64::min);
-    let max = values.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-    if !min.is_finite() || !max.is_finite() || max <= min {
-        return String::new();
-    }
-    const BLOCKS: [char; 8] = ['\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}'];
-    values
-        .iter()
-        .map(|v| {
-            let t = ((v - min) / (max - min) * 7.0).round() as usize;
-            BLOCKS[t.min(7)]
-        })
-        .collect()
-}
-
 fn rates_cache_path() -> Option<std::path::PathBuf> {
     settings_path()?.parent().map(|dir| dir.join("rates.json"))
 }
@@ -3760,7 +3621,6 @@ fn save_rates_cache(date: &str, map: &std::collections::HashMap<String, f64>) {
     }
     out.push_str("}}");
     let _ = std::fs::write(path, out);
-    append_rate_history(date, map);
 }
 
 fn fetch_live_rates() -> Option<(String, std::collections::HashMap<String, f64>)> {
