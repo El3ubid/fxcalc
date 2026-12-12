@@ -2860,7 +2860,6 @@ impl Render for State {
             .bg(c_bg)
             .text_color(c_text)
             .font_family(match self.lang {
-                Lang::Ar if cfg!(windows) => "Tahoma",
                 Lang::Ar => "Noto Sans Arabic",
                 Lang::En => "Segoe UI Variable",
             })
@@ -3559,6 +3558,10 @@ fn install_update_and_restart(downloaded: &str) {
 
 fn main() {
     Application::new().with_assets(EmbeddedAssets).run(|cx: &mut App| {
+        let _ = cx.text_system().add_fonts(vec![
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansArabic-Regular.ttf") as &[u8]),
+            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansArabic-Bold.ttf") as &[u8]),
+        ]);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(
                 persisted_bounds()
