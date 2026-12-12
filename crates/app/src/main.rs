@@ -1226,6 +1226,15 @@ impl Render for State {
             .as_ref()
             .map(|(c, t)| c == "CALC" && t.elapsed() < Duration::from_millis(1300))
             .unwrap_or(false);
+        let conv_copy_text = self
+            .amount()
+            .map(format_result)
+            .unwrap_or_else(|| conv_display.clone());
+        let conv_copied = self
+            .copy_flash
+            .as_ref()
+            .map(|(c, t)| c == "CONV" && t.elapsed() < Duration::from_millis(1300))
+            .unwrap_or(false);
 
         // --- tab bar ---
         let mut tab_buttons: Vec<Stateful<Div>> = Vec::new();
@@ -2116,9 +2125,21 @@ impl Render for State {
                              )
                             .child(
                                 div()
+                                    .id("conv-display-copy")
+                                    .w_full()
+                                    .cursor_pointer()
+                                    .hover(|s| s.text_color(c_accent_text))
+                                    .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                                        cx.stop_propagation();
+                                        this.copy_value("CONV", conv_copy_text.clone(), cx);
+                                    }))
                                     .text_3xl()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(conv_display)
+                                    .child(if conv_copied {
+                                        format!("✓ {conv_display}")
+                                    } else {
+                                        conv_display
+                                    })
                                     .with_animation(
                                         SharedString::from(format!(
                                             "conv-eq-{}",
