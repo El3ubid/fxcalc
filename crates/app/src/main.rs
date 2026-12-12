@@ -364,6 +364,11 @@ fn rate_date_label(iso: &str, lang: Lang) -> String {
 /// Short user-facing release notes shown on the About page, newest first.
 const CHANGELOG: &[(&str, &str, &str)] = &[
     (
+        "v0.1.11",
+        "Scientific calculator tab; 14 interface languages including Arabic",
+        "تبويب الآلة الحاسبة العلمية؛ 14 لغة للواجهة بما فيها العربية",
+    ),
+    (
         "v0.1.10",
         "Live rates refresh on launch; bundled snapshot works offline",
         "تحديث الأسعار مباشرة عند التشغيل؛ النسخة المدمجة تعمل دون اتصال",
