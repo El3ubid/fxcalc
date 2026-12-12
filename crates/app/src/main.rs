@@ -1660,15 +1660,14 @@ impl Render for State {
                         .min_w_0()
                         .gap_1()
                         .child(div().when(self.lang.is_rtl(), |this| this.text_right()).child(label))
-                        .child(
-                            div()
+                        .when(!sub.is_empty(), |this| this.child(div()
                                  
                                 .text_sm()
                                 .text_color(c_sub)
                                 .when(self.lang.is_rtl(), |this| this.text_base())
                                 .when(self.lang.is_rtl(), |this| this.text_right())
                                 .child(sub),
-                        ),
+                        )),
                 )
                 .child(
                     div()
