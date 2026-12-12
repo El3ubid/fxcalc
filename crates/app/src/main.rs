@@ -71,7 +71,7 @@ impl RegionFilter {
     }
 
     fn ar_label(&self) -> String {
-        reverse_bidi_segments(self.as_str_ar())
+        self.as_str_ar().to_string()
     }
 
     fn as_str_ar(&self) -> &'static str {
@@ -234,24 +234,6 @@ fn read_settings_text() -> Option<String> {
     std::fs::read_to_string(old_path).ok()
 }
 
-/// GPUI 0.2 paints shaped glyphs in logical order, so Arabic text comes out
-/// reversed (upstream bidi tracking: zed-industries/gpui#262). Until that is
-/// fixed, Arabic strings are segment-reversed before painting: word order
-/// flips and Arabic words are char-reversed, Latin/number runs stay intact.
-fn reverse_bidi_segments(s: &str) -> String {
-    s.split_whitespace()
-        .rev()
-        .map(|tok| {
-            if tok.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c)) {
-                tok.chars().rev().collect::<String>()
-            } else {
-                tok.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// An ISO date ("2026-12-10") shown as "10 Dec 2026" in the converter header.
 fn rate_date_label(iso: &str, lang: Lang) -> String {
     let mut parts = iso.split('-');
@@ -281,10 +263,7 @@ fn rate_date_label(iso: &str, lang: Lang) -> String {
         name,
         year
     );
-    match lang {
-        Lang::En => label,
-        Lang::Ar => reverse_bidi_segments(&label),
-    }
+    label
 }
 
 /// Short user-facing release notes shown on the About page, newest first.
@@ -524,7 +503,7 @@ impl State {
     fn t(&self, en: &'static str, ar: &'static str) -> String {
         match self.lang {
             Lang::En => en.to_string(),
-            Lang::Ar => reverse_bidi_segments(ar),
+            Lang::Ar => ar.to_string(),
         }
     }
 
@@ -561,7 +540,7 @@ impl State {
             cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
                 let mut cx = (*cx).clone();
                 async move {
-                Timer::after(Duration::from_millis(180)).await;
+                cx.background_executor().timer(Duration::from_millis(180)).await;
                 let _ = entity.update(&mut cx, |this, cx| {
                     if !this.show_picker {
                         this.picker_mounted = false;
@@ -930,6 +909,7 @@ impl Render for State {
                         offset: point(px(0.0), px(0.0)),
                         blur_radius: px(12.0),
                         spread_radius: px(0.0),
+                        inset: false,
                     }])
                 })
                 .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
@@ -1112,6 +1092,7 @@ impl Render for State {
                             offset: point(px(0.0), px(0.0)),
                             blur_radius: px(12.0),
                             spread_radius: px(0.0),
+                        inset: false,
                         }])
                     })
                     .active(|s| s.bg(c_accent_hover))
@@ -1191,6 +1172,7 @@ impl Render for State {
                                 offset: point(px(0.0), px(0.0)),
                                 blur_radius: px(12.0),
                                 spread_radius: px(0.0),
+                        inset: false,
                             }])
                         })
                         .active(|s| s.bg(c_accent_hover))
@@ -1263,6 +1245,7 @@ impl Render for State {
                             offset: point(px(0.0), px(0.0)),
                             blur_radius: px(12.0),
                             spread_radius: px(0.0),
+                        inset: false,
                         }])
                 })
                 .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
@@ -1317,6 +1300,7 @@ impl Render for State {
                     offset: point(px(0.0), px(0.0)),
                     blur_radius: px(12.0),
                     spread_radius: px(0.0),
+                        inset: false,
                 }])
             })
             .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
@@ -1363,6 +1347,7 @@ impl Render for State {
                     offset: point(px(0.0), px(0.0)),
                     blur_radius: px(12.0),
                     spread_radius: px(0.0),
+                        inset: false,
                 }])
             })
             .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
@@ -1776,6 +1761,7 @@ impl Render for State {
                             offset: point(px(0.0), px(0.0)),
                             blur_radius: px(12.0),
                             spread_radius: px(0.0),
+                        inset: false,
                         }])
                     })
                     .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
@@ -2048,11 +2034,7 @@ impl Render for State {
                             CHANGELOG
                                 .iter()
                                 .map(|(ver, en, ar)| {
-                                    let text = if self.lang == Lang::Ar {
-                                        reverse_bidi_segments(ar)
-                                    } else {
-                                        en.to_string()
-                                    };
+                                    let text = if self.lang == Lang::Ar { ar } else { en };
                                     div()
                                         .text_sm()
                                         .text_color(c_sub)
@@ -3557,7 +3539,7 @@ fn install_update_and_restart(downloaded: &str) {
 }
 
 fn main() {
-    Application::new().with_assets(EmbeddedAssets).run(|cx: &mut App| {
+    gpui_platform::application().with_assets(EmbeddedAssets).run(|cx: &mut App| {
         let _ = cx.text_system().add_fonts(vec![
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansArabic-Regular.ttf") as &[u8]),
             std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansArabic-Bold.ttf") as &[u8]),
@@ -3579,11 +3561,15 @@ fn main() {
             window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
+        let window_task = cx.open_window(options, |window, cx| {
             #[cfg(windows)]
             set_dark_titlebar(window, initial_dark());
             cx.new(|_cx| State::new())
-        })
-        .expect("failed to open main window");
+        });
+        cx.foreground_executor()
+            .spawn(async move {
+                window_task.await.expect("failed to open main window");
+            })
+            .detach();
     });
 }
