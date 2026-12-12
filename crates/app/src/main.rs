@@ -2855,7 +2855,7 @@ impl Render for State {
             .bg(c_bg)
             .text_color(c_text)
             .font_family(match self.lang {
-                Lang::Ar if cfg!(windows) => "Segoe UI",
+                Lang::Ar if cfg!(windows) => "Tahoma",
                 Lang::Ar => "Noto Sans Arabic",
                 Lang::En => "Segoe UI Variable",
             })
