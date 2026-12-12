@@ -159,6 +159,9 @@ enum Tok {
     LParen,
     RParen,
     Percent,
+    Caret,
+    Bang,
+    Func(&'static str),
 }
 
 fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
@@ -210,6 +213,51 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
                 toks.push(Tok::Percent);
                 i += 1;
             }
+            '^' => {
+                toks.push(Tok::Caret);
+                i += 1;
+            }
+            '!' => {
+                toks.push(Tok::Bang);
+                i += 1;
+            }
+            '\u{3c0}' => {
+                toks.push(Tok::Num(std::f64::consts::PI));
+                i += 1;
+            }
+            '\u{221a}' => {
+                toks.push(Tok::Func("sqrt"));
+                i += 1;
+            }
+            other if other.is_ascii_alphabetic() => {
+                let start = i;
+                while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                let name_raw: String = chars[start..i].iter().collect();
+                let name = name_raw.to_ascii_lowercase();
+                match name.as_str() {
+                    "pi" => toks.push(Tok::Num(std::f64::consts::PI)),
+                    "tau" => toks.push(Tok::Num(std::f64::consts::TAU)),
+                    "e" => toks.push(Tok::Num(std::f64::consts::E)),
+                    "sin" => toks.push(Tok::Func("sin")),
+                    "cos" => toks.push(Tok::Func("cos")),
+                    "tan" => toks.push(Tok::Func("tan")),
+                    "asin" => toks.push(Tok::Func("asin")),
+                    "acos" => toks.push(Tok::Func("acos")),
+                    "atan" => toks.push(Tok::Func("atan")),
+                    "sinh" => toks.push(Tok::Func("sinh")),
+                    "cosh" => toks.push(Tok::Func("cosh")),
+                    "tanh" => toks.push(Tok::Func("tanh")),
+                    "ln" => toks.push(Tok::Func("ln")),
+                    "log" | "log10" => toks.push(Tok::Func("log")),
+                    "sqrt" => toks.push(Tok::Func("sqrt")),
+                    "cbrt" => toks.push(Tok::Func("cbrt")),
+                    "abs" => toks.push(Tok::Func("abs")),
+                    "exp" => toks.push(Tok::Func("exp")),
+                    _ => return Err(format!("unknown name '{name_raw}'")),
+                }
+            }
             other => return Err(format!("unexpected character '{other}'")),
         }
     }
@@ -219,6 +267,7 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
+    degrees: bool,
 }
 
 impl Parser {
@@ -267,6 +316,9 @@ impl Parser {
                     }
                     value /= rhs;
                 }
+                Some(Tok::Num(_)) | Some(Tok::Func(_)) | Some(Tok::LParen) => {
+                    value *= self.parse_factor()?;
+                }
                 _ => break,
             }
         }
@@ -276,24 +328,52 @@ impl Parser {
     fn parse_factor(&mut self) -> Result<f64, String> {
         if matches!(self.peek(), Some(Tok::Minus)) {
             self.next();
-            let v = -self.parse_factor()?;
-            return Ok(self.parse_postfix(v));
+            return Ok(-self.parse_power()?);
         }
         if matches!(self.peek(), Some(Tok::Plus)) {
             self.next();
-            let v = self.parse_factor()?;
-            return Ok(self.parse_postfix(v));
+            return Ok(self.parse_power()?);
         }
-        let v = self.parse_primary()?;
-        Ok(self.parse_postfix(v))
+        self.parse_power()
     }
 
-    fn parse_postfix(&mut self, mut v: f64) -> f64 {
-        while matches!(self.peek(), Some(Tok::Percent)) {
+    fn parse_power(&mut self) -> Result<f64, String> {
+        let primary = self.parse_primary()?;
+        let base = self.parse_postfix(primary)?;
+        if matches!(self.peek(), Some(Tok::Caret)) {
             self.next();
-            v /= 100.0;
+            let exp = self.parse_factor()?;
+            let v = base.powf(exp);
+            if !v.is_finite() {
+                return Err("result out of range".to_string());
+            }
+            return self.parse_postfix(v);
         }
-        v
+        Ok(base)
+    }
+
+    fn parse_postfix(&mut self, mut v: f64) -> Result<f64, String> {
+        loop {
+            match self.peek() {
+                Some(Tok::Percent) => {
+                    self.next();
+                    v /= 100.0;
+                }
+                Some(Tok::Bang) => {
+                    self.next();
+                    if v < 0.0 || v.fract() != 0.0 || v > 170.0 {
+                        return Err("factorial needs a whole number from 0 to 170".to_string());
+                    }
+                    let mut r = 1.0;
+                    for i in 2..=(v as u64) {
+                        r *= i as f64;
+                    }
+                    v = r;
+                }
+                _ => break,
+            }
+        }
+        Ok(v)
     }
 
     fn parse_primary(&mut self) -> Result<f64, String> {
@@ -306,20 +386,93 @@ impl Parser {
                     _ => Err("missing closing parenthesis".to_string()),
                 }
             }
+            Some(Tok::Func(name)) => {
+                if !matches!(self.next(), Some(Tok::LParen)) {
+                    return Err(format!("missing '(' after {name}"));
+                }
+                let arg = self.parse_expr()?;
+                match self.next() {
+                    Some(Tok::RParen) => apply_function(name, arg, self.degrees),
+                    _ => Err(format!("missing closing parenthesis after {name}(")),
+                }
+            }
             Some(t) => Err(format!("unexpected token {t:?}")),
             None => Err("unexpected end of expression".to_string()),
         }
     }
 }
 
+fn apply_function(name: &str, arg: f64, degrees: bool) -> Result<f64, String> {
+    let to_rad = |v: f64| if degrees { v.to_radians() } else { v };
+    let from_rad = |v: f64| if degrees { v.to_degrees() } else { v };
+    let v = match name {
+        "sin" => to_rad(arg).sin(),
+        "cos" => to_rad(arg).cos(),
+        "tan" => to_rad(arg).tan(),
+        "sinh" => arg.sinh(),
+        "cosh" => arg.cosh(),
+        "tanh" => arg.tanh(),
+        "asin" => {
+            if !(-1.0..=1.0).contains(&arg) {
+                return Err("asin needs a value from -1 to 1".to_string());
+            }
+            from_rad(arg.asin())
+        }
+        "acos" => {
+            if !(-1.0..=1.0).contains(&arg) {
+                return Err("acos needs a value from -1 to 1".to_string());
+            }
+            from_rad(arg.acos())
+        }
+        "atan" => from_rad(arg.atan()),
+        "ln" => {
+            if arg <= 0.0 {
+                return Err("ln needs a value above 0".to_string());
+            }
+            arg.ln()
+        }
+        "log" => {
+            if arg <= 0.0 {
+                return Err("log needs a value above 0".to_string());
+            }
+            arg.log10()
+        }
+        "sqrt" => {
+            if arg < 0.0 {
+                return Err("sqrt needs a value from 0 up".to_string());
+            }
+            arg.sqrt()
+        }
+        "cbrt" => arg.cbrt(),
+        "abs" => arg.abs(),
+        "exp" => arg.exp(),
+        _ => return Err(format!("unknown function '{name}'")),
+    };
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err("result out of range".to_string())
+    }
+}
+
 /// Evaluate an arithmetic expression: `+ - * / ( )`, unary +/-, postfix `%`.
 /// `×`, `÷`, `−` and `x` are accepted as aliases for `*`, `/`, `-`.
 pub fn eval_expression(input: &str) -> Result<f64, String> {
+    eval_expression_degrees(input, true)
+}
+
+/// Evaluate an arithmetic expression, interpreting trig arguments and
+/// inverse-trig results in degrees (true) or radians (false).
+pub fn eval_expression_degrees(input: &str, degrees: bool) -> Result<f64, String> {
     let toks = tokenize(input)?;
     if toks.is_empty() {
         return Err("empty expression".to_string());
     }
-    let mut parser = Parser { toks, pos: 0 };
+    let mut parser = Parser {
+        toks,
+        pos: 0,
+        degrees,
+    };
     let value = parser.parse_expr()?;
     if parser.pos != parser.toks.len() {
         return Err(format!(
@@ -327,7 +480,70 @@ pub fn eval_expression(input: &str) -> Result<f64, String> {
             parser.toks[parser.pos]
         ));
     }
-    Ok(value)
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err("result out of range".to_string())
+    }
+}
+
+/// Evaluate an expression against table, also accepting a trailing
+/// currency conversion: 100 USD in EUR, 100 USD to EUR, 100 USD -> EUR.
+pub fn eval_expression_with_table(
+    input: &str,
+    table: &[(&str, f64)],
+) -> Result<f64, String> {
+    eval_expression_with_table_degrees(input, table, true)
+}
+
+/// eval_expression_with_table with an explicit angle mode.
+pub fn eval_expression_with_table_degrees(
+    input: &str,
+    table: &[(&str, f64)],
+    degrees: bool,
+) -> Result<f64, String> {
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
+    for sep in [" in ", " to "] {
+        if let Some(idx) = lower.rfind(sep) {
+            candidates.push((idx, sep.len()));
+        }
+    }
+    if let Some(idx) = lower.rfind("->") {
+        candidates.push((idx, 2));
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    for (idx, len) in candidates {
+        let rhs = trimmed[idx + len..].trim().to_ascii_uppercase();
+        if rhs.len() != 3
+            || !rhs.bytes().all(|b| b.is_ascii_alphabetic())
+            || rate_in_table(table, &rhs).is_err()
+        {
+            continue;
+        }
+        let lhs = trimmed[..idx].trim_end();
+        if lhs.len() < 4 {
+            continue;
+        }
+        let from_start = lhs.len() - 3;
+        if !lhs.is_char_boundary(from_start) {
+            continue;
+        }
+        let from = lhs[from_start..].to_ascii_uppercase();
+        if !from.bytes().all(|b| b.is_ascii_alphabetic())
+            || rate_in_table(table, &from).is_err()
+        {
+            continue;
+        }
+        let amount_expr = lhs[..from_start].trim();
+        if amount_expr.is_empty() {
+            return Err("missing amount before currency".to_string());
+        }
+        let amount = eval_expression_degrees(amount_expr, degrees)?;
+        return convert_with(amount, &from, &rhs, table);
+    }
+    eval_expression_degrees(trimmed, degrees)
 }
 
 #[cfg(test)]
@@ -357,6 +573,44 @@ mod tests {
     #[test]
     fn unicode_operators() {
         assert_eq!(eval_ok("3×4÷2"), 6.0);
+    }
+
+
+    #[test]
+    fn scientific() {
+        assert_eq!(eval_ok("2^10"), 1024.0);
+        assert_eq!(eval_ok("2^3^2"), 512.0);
+        assert_eq!(eval_ok("-2^2"), -4.0);
+        assert_eq!(eval_ok("5!"), 120.0);
+        assert_eq!(eval_ok("sqrt(16)"), 4.0);
+        assert_eq!(eval_ok("log(100)"), 2.0);
+        assert_eq!(eval_ok("sin(90)"), 1.0);
+        assert_eq!(eval_ok("cos(0)"), 1.0);
+        assert!((eval_ok("tan(45)") - 1.0).abs() < 1e-12);
+        assert_eq!(eval_ok("asin(1)"), 90.0);
+        assert!((eval_ok("ln(e)") - 1.0).abs() < 1e-12);
+        assert!((eval_expression_degrees("sin(pi/2)", false).unwrap() - 1.0).abs() < 1e-12);
+        assert!((eval_ok("2pi") - 2.0 * std::f64::consts::PI).abs() < 1e-12);
+        for bad in ["sqrt(-1)", "log(0)", "ln(-2)", "asin(2)", "2.5!", "9^999"] {
+            assert!(eval_expression(bad).is_err(), "expected error for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn unit_expressions() {
+        let want = convert(100.0, "USD", "EUR").unwrap();
+        let got = eval_expression_with_table("100 USD in EUR", RATES_PER_EUR).unwrap();
+        assert!((got - want).abs() < 1e-9, "got {got}, want {want}");
+        let got = eval_expression_with_table("100 USD to EUR", RATES_PER_EUR).unwrap();
+        assert!((got - want).abs() < 1e-9);
+        let got = eval_expression_with_table("(50+50) USD -> EUR", RATES_PER_EUR).unwrap();
+        assert!((got - want).abs() < 1e-9);
+        let got = eval_expression_with_table("10 EUR in USD", RATES_PER_EUR).unwrap();
+        let want = convert(10.0, "EUR", "USD").unwrap();
+        assert!((got - want).abs() < 1e-9);
+        assert!(eval_expression_with_table("100 USD in XXX", RATES_PER_EUR).is_err());
+        assert!(eval_expression_with_table("USD in EUR", RATES_PER_EUR).is_err());
+        assert_eq!(eval_expression_with_table("2+3", RATES_PER_EUR).unwrap(), 5.0);
     }
 
     #[test]
