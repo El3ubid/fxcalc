@@ -30,7 +30,7 @@ fn flag_color(code: &str) -> Rgba {
     }
 }
 use fxcalc_core::{
-    convert_all_with, currency_symbol, eval_expression, eval_expression_with_table_degrees,
+    convert_all_with, currency_symbol, eval_expression, eval_expression_degrees,
     format_currency, format_result, region_for,
     RATE_DATE, RATES_PER_EUR,
 };
@@ -630,8 +630,7 @@ impl State {
     }
 
     fn eval_app_expr(&self, expr: &str, degrees: bool) -> Result<f64, String> {
-        let table = self.effective_rates();
-        eval_expression_with_table_degrees(expr, &table, degrees)
+        eval_expression_degrees(expr, degrees)
     }
 
     fn amount(&self) -> Option<f64> {
@@ -2551,12 +2550,6 @@ impl Render for State {
                                 ),
                         ),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(c_sub)
-                        .child("100 USD in EUR"),
-                )
                 .child(keypad),
             Tab::Scientific => div()
                 .id("scientific-tab")
@@ -2624,12 +2617,6 @@ impl Render for State {
                                 }))
                                 .child(if self.sci_degrees { "Deg" } else { "Rad" }),
                         )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(c_sub)
-                                .child("100 USD in EUR"),
-                        ),
                 )
                 .child(sci_funcs)
                 .child(keypad),
@@ -2981,7 +2968,7 @@ impl Render for State {
                     _ => {
                         // Each tab has its own input: keys go to the active
                         // tab only. Calculator and Scientific also accept
-                        // letters and space for unit expressions.
+                        // letters and space for function names.
                         match key {
                             "backspace" => match this.tab {
                                 Tab::Converter => {

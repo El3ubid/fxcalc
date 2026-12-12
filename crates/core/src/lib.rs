@@ -487,64 +487,6 @@ pub fn eval_expression_degrees(input: &str, degrees: bool) -> Result<f64, String
     }
 }
 
-/// Evaluate an expression against table, also accepting a trailing
-/// currency conversion: 100 USD in EUR, 100 USD to EUR, 100 USD -> EUR.
-pub fn eval_expression_with_table(
-    input: &str,
-    table: &[(&str, f64)],
-) -> Result<f64, String> {
-    eval_expression_with_table_degrees(input, table, true)
-}
-
-/// eval_expression_with_table with an explicit angle mode.
-pub fn eval_expression_with_table_degrees(
-    input: &str,
-    table: &[(&str, f64)],
-    degrees: bool,
-) -> Result<f64, String> {
-    let trimmed = input.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    let mut candidates: Vec<(usize, usize)> = Vec::new();
-    for sep in [" in ", " to "] {
-        if let Some(idx) = lower.rfind(sep) {
-            candidates.push((idx, sep.len()));
-        }
-    }
-    if let Some(idx) = lower.rfind("->") {
-        candidates.push((idx, 2));
-    }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
-    for (idx, len) in candidates {
-        let rhs = trimmed[idx + len..].trim().to_ascii_uppercase();
-        if rhs.len() != 3
-            || !rhs.bytes().all(|b| b.is_ascii_alphabetic())
-            || rate_in_table(table, &rhs).is_err()
-        {
-            continue;
-        }
-        let lhs = trimmed[..idx].trim_end();
-        if lhs.len() < 4 {
-            continue;
-        }
-        let from_start = lhs.len() - 3;
-        if !lhs.is_char_boundary(from_start) {
-            continue;
-        }
-        let from = lhs[from_start..].to_ascii_uppercase();
-        if !from.bytes().all(|b| b.is_ascii_alphabetic())
-            || rate_in_table(table, &from).is_err()
-        {
-            continue;
-        }
-        let amount_expr = lhs[..from_start].trim();
-        if amount_expr.is_empty() {
-            return Err("missing amount before currency".to_string());
-        }
-        let amount = eval_expression_degrees(amount_expr, degrees)?;
-        return convert_with(amount, &from, &rhs, table);
-    }
-    eval_expression_degrees(trimmed, degrees)
-}
 
 #[cfg(test)]
 mod tests {
@@ -594,23 +536,6 @@ mod tests {
         for bad in ["sqrt(-1)", "log(0)", "ln(-2)", "asin(2)", "2.5!", "9^999"] {
             assert!(eval_expression(bad).is_err(), "expected error for {bad:?}");
         }
-    }
-
-    #[test]
-    fn unit_expressions() {
-        let want = convert(100.0, "USD", "EUR").unwrap();
-        let got = eval_expression_with_table("100 USD in EUR", RATES_PER_EUR).unwrap();
-        assert!((got - want).abs() < 1e-9, "got {got}, want {want}");
-        let got = eval_expression_with_table("100 USD to EUR", RATES_PER_EUR).unwrap();
-        assert!((got - want).abs() < 1e-9);
-        let got = eval_expression_with_table("(50+50) USD -> EUR", RATES_PER_EUR).unwrap();
-        assert!((got - want).abs() < 1e-9);
-        let got = eval_expression_with_table("10 EUR in USD", RATES_PER_EUR).unwrap();
-        let want = convert(10.0, "EUR", "USD").unwrap();
-        assert!((got - want).abs() < 1e-9);
-        assert!(eval_expression_with_table("100 USD in XXX", RATES_PER_EUR).is_err());
-        assert!(eval_expression_with_table("USD in EUR", RATES_PER_EUR).is_err());
-        assert_eq!(eval_expression_with_table("2+3", RATES_PER_EUR).unwrap(), 5.0);
     }
 
     #[test]
