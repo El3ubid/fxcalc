@@ -2087,12 +2087,7 @@ impl Render for State {
                                 .collect::<Vec<_>>(),
                         ),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(c_sub)
-                        .child(self.t("Built with Rust + GPUI · Rates: ExchangeRate-API snapshot")),
-                )
+                
         };
 
         let content = match effective_tab {
