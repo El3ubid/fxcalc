@@ -30,7 +30,8 @@ fn flag_color(code: &str) -> Rgba {
     }
 }
 use fxcalc_core::{
-    convert_all_with, currency_symbol, eval_expression, format_currency, format_result, region_for,
+    convert_all_with, currency_symbol, eval_expression, eval_expression_with_table_degrees,
+    format_currency, format_result, region_for,
     RATE_DATE, RATES_PER_EUR,
 };
 
@@ -45,6 +46,7 @@ enum KeyAction {
     Back,
     Clear,
     Equals,
+    Negate,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,6 +101,13 @@ enum Lang {
     De,
     It,
     Pt,
+    Fa,
+    Ur,
+    Hi,
+    Zh,
+    Ja,
+    Ko,
+    Tr,
 }
 
 impl Lang {
@@ -111,6 +120,13 @@ impl Lang {
             Self::De => "de",
             Self::It => "it",
             Self::Pt => "pt",
+            Self::Fa => "fa",
+            Self::Ur => "ur",
+            Self::Hi => "hi",
+            Self::Zh => "zh",
+            Self::Ja => "ja",
+            Self::Ko => "ko",
+            Self::Tr => "tr",
         }
     }
 
@@ -123,14 +139,24 @@ impl Lang {
             Self::De => "Deutsch",
             Self::It => "Italiano",
             Self::Pt => "Português",
+            Self::Fa => "فارسی",
+            Self::Ur => "اردو",
+            Self::Hi => "हिन्दी",
+            Self::Zh => "中文",
+            Self::Ja => "日本語",
+            Self::Ko => "한국어",
+            Self::Tr => "Türkçe",
         }
     }
 
     fn is_rtl(&self) -> bool {
-        matches!(self, Self::Ar)
+        matches!(self, Self::Ar | Self::Fa | Self::Ur)
     }
 
-    const ALL: [Self; 7] = [Self::En, Self::Ar, Self::Fr, Self::Es, Self::De, Self::It, Self::Pt];
+    const ALL: [Self; 14] = [
+        Self::En, Self::Ar, Self::Fr, Self::Es, Self::De, Self::It, Self::Pt, Self::Fa,
+        Self::Ur, Self::Hi, Self::Zh, Self::Ja, Self::Ko, Self::Tr,
+    ];
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -186,14 +212,19 @@ impl Accent {
 enum Tab {
     Converter,
     Calculator,
+    Scientific,
     Settings,
 }
 
 struct State {
     conv_expr: String,
     calc_expr: String,
+    sci_expr: String,
     conv_gen: u32,
     calc_gen: u32,
+    sci_gen: u32,
+    sci_degrees: bool,
+    rate_history: Vec<(String, std::collections::HashMap<String, f64>)>,
     from: String,
     scroll: ScrollHandle,
     tab: Tab,
@@ -275,6 +306,30 @@ fn rate_date_label(iso: &str, lang: Lang) -> String {
     const MONTHS_PT: [&str; 12] = [
         "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
     ];
+    const MONTHS_FA: [&str; 12] = [
+        "ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر",
+        "اکتبر", "نوامبر", "دسامبر",
+    ];
+    const MONTHS_UR: [&str; 12] = [
+        "جنوری", "فروری", "مارچ", "اپریل", "مئی", "جون", "جولائی", "اگست", "ستمبر",
+        "اکتوبر", "نومبر", "دسمبر",
+    ];
+    const MONTHS_HI: [&str; 12] = [
+        "जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर",
+        "अक्टूबर", "नवंबर", "दिसंबर",
+    ];
+    const MONTHS_ZH: [&str; 12] = [
+        "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+    ];
+    const MONTHS_JA: [&str; 12] = [
+        "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+    ];
+    const MONTHS_KO: [&str; 12] = [
+        "1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월",
+    ];
+    const MONTHS_TR: [&str; 12] = [
+        "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara",
+    ];
     let months = match lang {
         Lang::En => MONTHS_EN,
         Lang::Ar => MONTHS_AR,
@@ -283,6 +338,13 @@ fn rate_date_label(iso: &str, lang: Lang) -> String {
         Lang::De => MONTHS_DE,
         Lang::It => MONTHS_IT,
         Lang::Pt => MONTHS_PT,
+        Lang::Fa => MONTHS_FA,
+        Lang::Ur => MONTHS_UR,
+        Lang::Hi => MONTHS_HI,
+        Lang::Zh => MONTHS_ZH,
+        Lang::Ja => MONTHS_JA,
+        Lang::Ko => MONTHS_KO,
+        Lang::Tr => MONTHS_TR,
     };
     let name = month
         .parse::<usize>()
@@ -373,8 +435,12 @@ impl State {
         let mut state = Self {
             conv_expr: String::new(),
             calc_expr: String::new(),
+            sci_expr: String::new(),
             conv_gen: 0,
             calc_gen: 0,
+            sci_gen: 0,
+            sci_degrees: true,
+            rate_history: Vec::new(),
             from: "USD".to_string(),
             scroll: ScrollHandle::new(),
             tab: Tab::Converter,
@@ -412,6 +478,7 @@ impl State {
         };
         state.load_settings();
         state.load_cached_rates();
+        state.load_rate_history();
         if state.lang != Lang::En {
             state.update_status = i18n::localize(state.lang.as_str(), "Not checked yet").to_string();
         }
@@ -455,6 +522,13 @@ impl State {
                             "de" => Lang::De,
                             "it" => Lang::It,
                             "pt" => Lang::Pt,
+                            "fa" => Lang::Fa,
+                            "ur" => Lang::Ur,
+                            "hi" => Lang::Hi,
+                            "zh" => Lang::Zh,
+                            "ja" => Lang::Ja,
+                            "ko" => Lang::Ko,
+                            "tr" => Lang::Tr,
                             _ => Lang::En,
                         };
                     }
@@ -483,6 +557,7 @@ impl State {
             if let Some(t) = tab_name.as_deref() {
                 self.tab = match t {
                     "calculator" => Tab::Calculator,
+                    "scientific" => Tab::Scientific,
                     "settings" => Tab::Settings,
                     _ => Tab::Converter,
                 };
@@ -504,6 +579,7 @@ impl State {
         let tab_name = match self.tab {
             Tab::Converter => "converter",
             Tab::Calculator => "calculator",
+            Tab::Scientific => "scientific",
             Tab::Settings => "settings",
         };
         let text = format!(
@@ -554,6 +630,34 @@ impl State {
                 self.live_rate_values = Some(map);
             }
         }
+    }
+
+    fn load_rate_history(&mut self) {
+        let mut history = load_rate_history_file();
+        let bundled: std::collections::HashMap<String, f64> = RATES_PER_EUR
+            .iter()
+            .map(|(c, r)| (c.to_string(), *r))
+            .collect();
+        if !history.iter().any(|(d, _)| d == RATE_DATE) {
+            history.push((RATE_DATE.to_string(), bundled));
+        }
+        if let Some((date, map)) = load_rates_cache() {
+            if !history.iter().any(|(d, _)| d == &date) {
+                history.push((date, map));
+            }
+        }
+        history.sort_by(|a, b| a.0.cmp(&b.0));
+        history.dedup_by(|a, b| a.0 == b.0);
+        if history.len() > 30 {
+            let excess = history.len() - 30;
+            history.drain(..excess);
+        }
+        self.rate_history = history;
+    }
+
+    fn eval_app_expr(&self, expr: &str, degrees: bool) -> Result<f64, String> {
+        let table = self.effective_rates();
+        eval_expression_with_table_degrees(expr, &table, degrees)
     }
 
     fn amount(&self) -> Option<f64> {
@@ -633,6 +737,13 @@ impl State {
                 let _ = entity.update(&mut cx, |this, cx| {
                     if let Some((date, map)) = fetched {
                         if date > this.rates_date {
+                            this.rate_history.retain(|(d, _)| d != &date);
+                            this.rate_history.push((date.clone(), map.clone()));
+                            this.rate_history.sort_by(|a, b| a.0.cmp(&b.0));
+                            if this.rate_history.len() > 30 {
+                                let excess = this.rate_history.len() - 30;
+                                this.rate_history.drain(..excess);
+                            }
                             this.rates_date = date;
                             this.live_rate_values = Some(map);
                         }
@@ -710,6 +821,17 @@ impl State {
         if let Some(p) = rates_cache_path() {
             let _ = std::fs::remove_file(p);
         }
+        if let Some(p) = rates_history_path() {
+            let _ = std::fs::remove_file(p);
+        }
+        self.sci_degrees = true;
+        self.rate_history = vec![(
+            RATE_DATE.to_string(),
+            RATES_PER_EUR
+                .iter()
+                .map(|(c, r)| (c.to_string(), *r))
+                .collect(),
+        )];
         self.custom_titlebar = cfg!(target_os = "linux");
         self.tab = Tab::Converter;
         self.page = Page::Tabs;
@@ -726,6 +848,7 @@ impl State {
                 self.conv_expr.pop();
             }
             KeyAction::Clear => self.conv_expr.clear(),
+            KeyAction::Negate => {}
             KeyAction::Equals => {
                 if let Ok(v) = eval_expression(&self.conv_expr) {
                     self.conv_expr = format_result(v);
@@ -736,16 +859,58 @@ impl State {
     }
 
     fn apply(&mut self, action: &KeyAction) {
+        // The shared keypad targets the calculator, or the scientific
+        // expression while the Scientific tab is showing.
+        let sci = self.tab == Tab::Scientific;
         match action {
-            KeyAction::Push(s) => self.calc_expr.push_str(s),
-            KeyAction::Back => {
-                self.calc_expr.pop();
+            KeyAction::Push(s) => {
+                if sci {
+                    self.sci_expr.push_str(s);
+                } else {
+                    self.calc_expr.push_str(s);
+                }
             }
-            KeyAction::Clear => self.calc_expr.clear(),
+            KeyAction::Back => {
+                if sci {
+                    self.sci_expr.pop();
+                } else {
+                    self.calc_expr.pop();
+                }
+            }
+            KeyAction::Clear => {
+                if sci {
+                    self.sci_expr.clear();
+                } else {
+                    self.calc_expr.clear();
+                }
+            }
+            KeyAction::Negate => {
+                let target = if sci {
+                    &mut self.sci_expr
+                } else {
+                    &mut self.calc_expr
+                };
+                if let Some(rest) = target.strip_prefix('-') {
+                    *target = rest.to_string();
+                } else if !target.is_empty() {
+                    target.insert(0, '-');
+                }
+            }
             KeyAction::Equals => {
-                if let Ok(v) = eval_expression(&self.calc_expr) {
-                    self.calc_expr = format_result(v);
-                    self.calc_gen = self.calc_gen.wrapping_add(1);
+                let (expr, degrees) = if sci {
+                    (self.sci_expr.clone(), self.sci_degrees)
+                } else {
+                    (self.calc_expr.clone(), true)
+                };
+                if let Ok(v) = self.eval_app_expr(&expr, degrees) {
+                    let text = format_result(v);
+                    if sci {
+                        self.sci_expr = text;
+                        self.sci_gen = self.sci_gen.wrapping_add(1);
+                    } else {
+                        self.calc_expr = text;
+                        self.calc_gen = self.calc_gen.wrapping_add(1);
+                    }
                 }
             }
         }
@@ -917,6 +1082,12 @@ impl Render for State {
                 .as_ref()
                 .map(|(c, t)| c == code && t.elapsed() < Duration::from_millis(1300))
                 .unwrap_or(false);
+            let spark_values: Vec<f64> = self
+                .rate_history
+                .iter()
+                .filter_map(|(_, m)| m.get(code).copied())
+                .collect();
+            let spark_text = sparkline(&spark_values);
             let fc_hsla: Hsla = flag_color(code).into();
             let row = div()
                 .id(SharedString::from(format!("row-{code}")))
@@ -986,6 +1157,15 @@ impl Render for State {
                         .child(currency_symbol(code)),
                 )
                 .child(div().flex_1())
+                .when(!spark_text.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_sm()
+                            .text_color(c_sub)
+                            .mr_2()
+                            .child(spark_text.clone()),
+                    )
+                })
                 .child({
                     // Clicking just the number copies it; clicking anywhere
                     // else on the row switches the base currency.
@@ -1139,6 +1319,69 @@ impl Render for State {
             .gap_2()
             .children(keypad_rows);
 
+        // --- scientific function rows (Scientific tab) ---
+        let sci_layout: Vec<Vec<(&'static str, KeyAction)>> = vec![
+            vec![
+                ("sin", KeyAction::Push("sin(")),
+                ("cos", KeyAction::Push("cos(")),
+                ("tan", KeyAction::Push("tan(")),
+                ("ln", KeyAction::Push("ln(")),
+                ("log", KeyAction::Push("log(")),
+            ],
+            vec![
+                ("asin", KeyAction::Push("asin(")),
+                ("acos", KeyAction::Push("acos(")),
+                ("atan", KeyAction::Push("atan(")),
+                ("\u{221a}", KeyAction::Push("sqrt(")),
+                ("\u{3c0}", KeyAction::Push("\u{3c0}")),
+            ],
+            vec![
+                ("^", KeyAction::Push("^")),
+                ("x\u{00b2}", KeyAction::Push("^2")),
+                ("!", KeyAction::Push("!")),
+                ("1/x", KeyAction::Push("1/(")),
+                ("\u{00b1}", KeyAction::Negate),
+            ],
+        ];
+        let mut sci_func_rows: Vec<Div> = Vec::new();
+        for (ri, row) in sci_layout.iter().enumerate() {
+            let mut buttons: Vec<Stateful<Div>> = Vec::new();
+            for (label, action) in row {
+                let action = action.clone();
+                buttons.push(
+                    div()
+                        .id(SharedString::from(format!("scikey-{ri}-{label}")))
+                        .flex_1()
+                        .h(px(36.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .bg(c_btn)
+                        .text_color(c_text)
+                        .border_1()
+                        .border_color(c_border)
+                        .hover(|s| s.bg(c_hover).border_color(c_accent_hsla))
+                        .active(|s| s.bg(c_accent_hover))
+                        .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                            this.apply(&action);
+                            cx.notify();
+                        }))
+                        .child(*label),
+                );
+            }
+            sci_func_rows.push(div().flex().w_full().gap_1().children(buttons));
+        }
+        let sci_funcs = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap_1()
+            .children(sci_func_rows);
+
         // --- converter mini keypad (mouse entry for the amount) ---
         let conv_layout: Vec<Vec<(&'static str, KeyAction)>> = vec![
             vec![
@@ -1218,7 +1461,7 @@ impl Render for State {
         } else {
             self.calc_expr.clone()
         };
-        let calc_copy_text = eval_expression(&self.calc_expr)
+        let calc_copy_text = self.eval_app_expr(&self.calc_expr, true)
             .map(format_result)
             .unwrap_or_else(|_| calc_display.clone());
         let calc_copied = self
@@ -1235,12 +1478,28 @@ impl Render for State {
             .as_ref()
             .map(|(c, t)| c == "CONV" && t.elapsed() < Duration::from_millis(1300))
             .unwrap_or(false);
+        let sci_display = if self.sci_expr.is_empty() {
+            "0".to_string()
+        } else {
+            self.sci_expr.clone()
+        };
+        let sci_copy_text = self
+            .eval_app_expr(&self.sci_expr, self.sci_degrees)
+            .map(format_result)
+            .unwrap_or_else(|_| sci_display.clone());
+        let sci_copied = self
+            .copy_flash
+            .as_ref()
+            .map(|(c, t)| c == "SCI" && t.elapsed() < Duration::from_millis(1300))
+            .unwrap_or(false);
+
 
         // --- tab bar ---
         let mut tab_buttons: Vec<Stateful<Div>> = Vec::new();
         for (label, tab) in [
             (self.t("Converter"), Tab::Converter),
             (self.t("Calculator"), Tab::Calculator),
+            (self.t("Scientific"), Tab::Scientific),
         ] {
             let active = self.page == Page::Tabs && self.tab == tab;
             let btn = div()
@@ -2350,6 +2609,87 @@ impl Render for State {
                                 ),
                         ),
                 )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(c_sub)
+                        .child("100 USD in EUR"),
+                )
+                .child(keypad),
+            Tab::Scientific => div()
+                .id("scientific-tab")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap_2()
+                .child(
+                    div()
+                        .w_full()
+                        .rounded_lg()
+                        .bg(c_panel)
+                        .p_3()
+                        .child(
+                            div()
+                                .id("sci-display-copy")
+                                .w_full()
+                                .cursor_pointer()
+                                .rounded_sm()
+                                .hover(|s| s.text_color(c_accent_text))
+                                .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+                                    cx.stop_propagation();
+                                    this.copy_value("SCI", sci_copy_text.clone(), cx);
+                                }))
+                                .text_3xl()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(if sci_copied {
+                                    format!("\u{2713} {sci_display}")
+                                } else {
+                                    sci_display
+                                })
+                                .with_animation(
+                                    SharedString::from(format!("sci-eq-{}", self.sci_gen)),
+                                    Animation::new(Duration::from_millis(180))
+                                        .with_easing(ease_out_quint()),
+                                    move |div, progress| {
+                                        div.opacity(if anim { progress } else { 1.0 })
+                                    },
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .id("sci-mode")
+                                .px_3()
+                                .py(px(4.0))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .bg(c_btn)
+                                .text_color(c_text)
+                                .border_1()
+                                .border_color(c_border)
+                                .hover(|s| s.bg(c_hover))
+                                .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
+                                    this.sci_degrees = !this.sci_degrees;
+                                    cx.notify();
+                                }))
+                                .child(if self.sci_degrees { "Deg" } else { "Rad" }),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(c_sub)
+                                .child("100 USD in EUR"),
+                        ),
+                )
+                .child(sci_funcs)
                 .child(keypad),
             Tab::Settings => {
                 let picker_rows = make_picker_rows(cx);
@@ -2629,6 +2969,7 @@ impl Render for State {
                 _ => match effective_tab {
                     Tab::Converter => "converter",
                     Tab::Calculator => "calculator",
+                    Tab::Scientific => "scientific",
                     Tab::Settings => "settings",
                 },
             };
@@ -2652,7 +2993,8 @@ impl Render for State {
                     "tab" if event.keystroke.modifiers.control => {
                         this.tab = match this.tab {
                             Tab::Converter => Tab::Calculator,
-                            Tab::Calculator => Tab::Settings,
+                            Tab::Calculator => Tab::Scientific,
+                            Tab::Scientific => Tab::Settings,
                             Tab::Settings => Tab::Converter,
                         };
                         this.page = Page::Tabs;
@@ -2695,45 +3037,109 @@ impl Render for State {
                         }
                     }
                     _ => {
-                        // Converter amount and calculator expression are
-                        // separate: keys go to the active tab's input only.
-                        let target = match this.tab {
-                            Tab::Converter => &mut this.conv_expr,
-                            Tab::Calculator => &mut this.calc_expr,
-                            Tab::Settings => return,
-                        };
+                        // Each tab has its own input: keys go to the active
+                        // tab only. Calculator and Scientific also accept
+                        // letters and space for unit expressions.
                         match key {
-                            "backspace" => {
-                                target.pop();
-                            }
+                            "backspace" => match this.tab {
+                                Tab::Converter => {
+                                    this.conv_expr.pop();
+                                }
+                                Tab::Calculator => {
+                                    this.calc_expr.pop();
+                                }
+                                Tab::Scientific => {
+                                    this.sci_expr.pop();
+                                }
+                                Tab::Settings => return,
+                            },
                             "enter" | "kp_enter" | "=" => {
-                                let evaluated = eval_expression(&*target);
+                                let (tab, expr, degrees) = match this.tab {
+                                    Tab::Converter => {
+                                        (this.tab, this.conv_expr.clone(), true)
+                                    }
+                                    Tab::Calculator => {
+                                        (this.tab, this.calc_expr.clone(), true)
+                                    }
+                                    Tab::Scientific => (
+                                        this.tab,
+                                        this.sci_expr.clone(),
+                                        this.sci_degrees,
+                                    ),
+                                    Tab::Settings => return,
+                                };
+                                let evaluated = if tab == Tab::Converter {
+                                    eval_expression(&expr)
+                                } else {
+                                    this.eval_app_expr(&expr, degrees)
+                                };
                                 if let Ok(v) = evaluated {
-                                    *target = format_result(v);
-                                    match this.tab {
+                                    let text = format_result(v);
+                                    match tab {
                                         Tab::Converter => {
+                                            this.conv_expr = text;
                                             this.conv_gen =
-                                                this.conv_gen.wrapping_add(1)
+                                                this.conv_gen.wrapping_add(1);
                                         }
                                         Tab::Calculator => {
+                                            this.calc_expr = text;
                                             this.calc_gen =
-                                                this.calc_gen.wrapping_add(1)
+                                                this.calc_gen.wrapping_add(1);
+                                        }
+                                        Tab::Scientific => {
+                                            this.sci_expr = text;
+                                            this.sci_gen =
+                                                this.sci_gen.wrapping_add(1);
                                         }
                                         Tab::Settings => {}
                                     }
                                 }
                             }
-                            "escape" => target.clear(),
+                            "escape" => match this.tab {
+                                Tab::Converter => this.conv_expr.clear(),
+                                Tab::Calculator => this.calc_expr.clear(),
+                                Tab::Scientific => this.sci_expr.clear(),
+                                Tab::Settings => return,
+                            },
+                            "space"
+                                if matches!(
+                                    this.tab,
+                                    Tab::Calculator | Tab::Scientific
+                                ) =>
+                            {
+                                match this.tab {
+                                    Tab::Calculator => this.calc_expr.push(' '),
+                                    Tab::Scientific => this.sci_expr.push(' '),
+                                    _ => {}
+                                }
+                            }
                             _ => {
                                 let c = key.chars().next().unwrap_or('\0');
+                                let letters_ok = matches!(
+                                    this.tab,
+                                    Tab::Calculator | Tab::Scientific
+                                );
                                 if key.len() == 1
                                     && (c.is_ascii_digit()
+                                        || (c.is_ascii_alphabetic() && letters_ok)
                                         || matches!(
                                             c,
-                                            '.' | '+' | '-' | '*' | '/' | '%' | '(' | ')'
+                                            '.' | '+' | '-' | '*' | '/' | '%' | '('
+                                                | ')' | '^' | '!'
                                         ))
                                 {
-                                    State::push_key(target, key);
+                                    match this.tab {
+                                        Tab::Converter => {
+                                            State::push_key(&mut this.conv_expr, key)
+                                        }
+                                        Tab::Calculator => {
+                                            State::push_key(&mut this.calc_expr, key)
+                                        }
+                                        Tab::Scientific => {
+                                            State::push_key(&mut this.sci_expr, key)
+                                        }
+                                        Tab::Settings => return,
+                                    }
                                 } else {
                                     return;
                                 }
@@ -2838,7 +3244,7 @@ impl Render for State {
             .bg(c_bg)
             .text_color(c_text)
             .font_family(match self.lang {
-                Lang::Ar => "Noto Sans Arabic",
+                Lang::Ar | Lang::Fa | Lang::Ur => "Noto Sans Arabic",
                 _ => "Segoe UI Variable",
             })
             .pl_4()
@@ -3140,6 +3546,87 @@ fn version_tuple(v: &str) -> (u64, u64, u64) {
 }
 
 
+fn rates_history_path() -> Option<std::path::PathBuf> {
+    settings_path()?.parent().map(|dir| dir.join("rates-history.jsonl"))
+}
+
+/// One dated rates snapshot per line (JSONL), oldest first, capped at 30.
+fn load_rate_history_file() -> Vec<(String, std::collections::HashMap<String, f64>)> {
+    let Ok(text) = std::fs::read_to_string(rates_history_path().unwrap_or_default()) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            let date = json_string_field(line, "date_iso")?;
+            let map = parse_rates_map(line);
+            if map.len() < 100 {
+                return None;
+            }
+            Some((date, map))
+        })
+        .collect()
+}
+
+fn rates_line(date: &str, map: &std::collections::HashMap<String, f64>) -> String {
+    let mut out = format!("{{\"date_iso\":\"{date}\",\"rates\":{{");
+    let mut first = true;
+    for (code, _) in RATES_PER_EUR {
+        if let Some(v) = map.get(*code) {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            out.push_str(&format!("\"{code}\":{v}"));
+        }
+    }
+    out.push_str("}}");
+    out
+}
+
+fn append_rate_history(date: &str, map: &std::collections::HashMap<String, f64>) {
+    let Some(path) = rates_history_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut lines: Vec<String> = std::fs::read_to_string(&path)
+        .map(|t| t.lines().map(|l| l.to_string()).collect())
+        .unwrap_or_default();
+    let marker = format!("\"date_iso\":\"{date}\"");
+    if lines.iter().any(|l| l.contains(&marker)) {
+        return;
+    }
+    lines.push(rates_line(date, map));
+    if lines.len() > 30 {
+        let excess = lines.len() - 30;
+        lines.drain(..excess);
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    let _ = std::fs::write(path, out);
+}
+
+/// Tiny block-character trend for one currency across the recorded history.
+fn sparkline(values: &[f64]) -> String {
+    if values.len() < 2 {
+        return String::new();
+    }
+    let min = values.iter().cloned().fold(f64::INFINITY, f64::min);
+    let max = values.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    if !min.is_finite() || !max.is_finite() || max <= min {
+        return String::new();
+    }
+    const BLOCKS: [char; 8] = ['\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}'];
+    values
+        .iter()
+        .map(|v| {
+            let t = ((v - min) / (max - min) * 7.0).round() as usize;
+            BLOCKS[t.min(7)]
+        })
+        .collect()
+}
+
 fn rates_cache_path() -> Option<std::path::PathBuf> {
     settings_path()?.parent().map(|dir| dir.join("rates.json"))
 }
@@ -3273,6 +3760,7 @@ fn save_rates_cache(date: &str, map: &std::collections::HashMap<String, f64>) {
     }
     out.push_str("}}");
     let _ = std::fs::write(path, out);
+    append_rate_history(date, map);
 }
 
 fn fetch_live_rates() -> Option<(String, std::collections::HashMap<String, f64>)> {
