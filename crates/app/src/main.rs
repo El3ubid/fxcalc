@@ -1396,6 +1396,7 @@ impl Render for State {
         {
             let row = div()
                 .flex()
+                .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
                 .w_full()
                 .items_center()
                 .justify_between()
@@ -1410,6 +1411,7 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
+                        .when(self.lang == Lang::Ar, |this| this.text_right())
                         .child(div().child(self.t("Theme", "المظهر")))
                         .child(
                             div()
@@ -1458,6 +1460,7 @@ impl Render for State {
         {
             let row = div()
                 .flex()
+                .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
                 .w_full()
                 .items_center()
                 .justify_between()
@@ -1472,12 +1475,13 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .child(div().child("Accent color"))
+                        .when(self.lang == Lang::Ar, |this| this.text_right())
+                        .child(div().child(self.t("Accent color", "لون التمييز")))
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(c_sub)
-                                .child("Selection and primary buttons"),
+                                .child(self.t("Selection and primary buttons", "لون التحديد والأزرار الرئيسية")),
                         ),
                 )
                 .child(
@@ -1500,7 +1504,12 @@ impl Render for State {
                             this.save_settings();
                             cx.notify();
                         }))
-                        .child(self.accent.label()),
+                        .child(match self.accent {
+                            Accent::Blue => self.t("Blue", "أزرق"),
+                            Accent::Rust => self.t("Rust", "صدأ"),
+                            Accent::Green => self.t("Green", "أخضر"),
+                            Accent::Violet => self.t("Violet", "بنفسجي"),
+                        }),
                 );
             settings_rows.push(row);
         }
@@ -1515,6 +1524,7 @@ impl Render for State {
                 .rounded_md()
                 .bg(c_panel)
                 .p_3()
+                .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
                 .child(
                     div()
                         .flex()
@@ -1522,17 +1532,21 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
+                        .when(self.lang == Lang::Ar, |this| this.text_right())
                         .child(
                             div()
                                  
-                                .child("Default base currency"),
+                                .child(self.t("Default base currency", "العملة الأساسية الافتراضية")),
                         )
                         .child(
                             div()
                                  
                                 .text_sm()
                                 .text_color(c_sub)
-                                .child("Or click a row on the Converter tab"),
+                                .child(self.t(
+                                        "Or click a row on the Converter tab",
+                                        "أو انقر صفا في تبويب المحول",
+                                    )),
                         ),
                 )
                 .child(
@@ -1634,6 +1648,7 @@ impl Render for State {
         for (key, label, sub, on) in toggles {
             let row = div()
                 .flex()
+                .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
                  
                 .w_full()
                 .items_center()
@@ -1649,12 +1664,13 @@ impl Render for State {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .child(div() .child(label))
+                        .child(div().when(self.lang == Lang::Ar, |this| this.text_right()).child(label))
                         .child(
                             div()
                                  
                                 .text_sm()
                                 .text_color(c_sub)
+                                .when(self.lang == Lang::Ar, |this| this.text_right())
                                 .child(sub),
                         ),
                 )
@@ -2376,6 +2392,7 @@ impl Render for State {
                              
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .when(self.lang == Lang::Ar, |this| this.text_right())
                             .child(self.t("Settings", "الإعدادات")),
                     )
                     .child(
@@ -2403,7 +2420,10 @@ impl Render for State {
                                 div()
                                     .text_sm()
                                     .text_color(c_sub)
-                                    .child("Ctrl+Tab tabs · Esc clear · click a rate to copy"),
+                                    .child(self.t(
+                                    "Ctrl+Tab tabs · Esc clear · click a rate to copy",
+                                    "تبديل التبويبات Ctrl+Tab · مسح Esc · انسخ السعر بالنقر",
+                                )),
                             )
                             .child({
                                 let armed = self.reset_armed;
@@ -2609,7 +2629,7 @@ impl Render for State {
                              
                             .text_sm()
                             .text_color(c_sub)
-                            .child("Saved automatically on this PC."),
+                            .child(self.t("Saved automatically on this PC.", "يحفظ تلقائيا على هذا الجهاز")),
                     )
             }
         };
