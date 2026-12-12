@@ -62,7 +62,7 @@ pub fn localize(lang: &str, key: &'static str) -> &'static str {
             "Live rates" => "الأسعار المباشرة",
             "Off shows only the pinned shortlist (majors + Middle East)" => "إيقاف يعرض القائمة المختصرة المثبتة فقط (الرئيسية + الشرق الأوسط)",
             "Offline calculator and currency converter for Windows and Linux. No account and no internet needed." => "آلة حاسبة ومحول عملات دون اتصال لويندوز ولينكس. لا حاجة لحساب أو إنترنت.",
-            "Or click a row on the Converter tab" => "أو انقر صفا في تبويب المحول",
+            "Or click a row on the Converter tab" => "أو اضغط في خانة التحويل",
             "Rates" => "الأسعار",
             "Rates snapshot" => "لقطة الأسعار",
             "Refresh exchange rates online on launch; bundled snapshot when offline" => "تحديث أسعار الصرف عبر الإنترنت عند التشغيل؛ اللقطة المدمجة دون اتصال",
