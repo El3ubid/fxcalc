@@ -1896,6 +1896,7 @@ impl Render for State {
                 about_rows.push(
                     div()
                         .flex()
+                        .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
                         .w_full()
                         .items_center()
                         .justify_between()
@@ -1931,6 +1932,7 @@ impl Render for State {
                             div()
                                 .text_sm()
                                 .text_color(c_sub)
+                                .when(self.lang == Lang::Ar, |this| this.text_right())
                                 .child(
                                     self.t(
                                     "Offline calculator and currency converter for Windows and Linux. No account and no internet needed.",
@@ -2054,6 +2056,7 @@ impl Render for State {
                                     div()
                                         .text_sm()
                                         .text_color(c_sub)
+                                .when(self.lang == Lang::Ar, |this| this.text_right())
                                         .child(format!("{ver} — {text}"))
                                 })
                                 .collect::<Vec<_>>(),
@@ -2411,6 +2414,7 @@ impl Render for State {
                         div()
                             .flex()
                             .flex_row()
+                            .when(self.lang == Lang::Ar, |this| this.flex_row_reverse())
                             .w_full()
                             .items_center()
                             .justify_between()
@@ -2420,6 +2424,7 @@ impl Render for State {
                                 div()
                                     .text_sm()
                                     .text_color(c_sub)
+                                    .when(self.lang == Lang::Ar, |this| this.text_right())
                                     .child(self.t(
                                     "Ctrl+Tab tabs · Esc clear · click a rate to copy",
                                     "تبديل التبويبات Ctrl+Tab · مسح Esc · انسخ السعر بالنقر",
