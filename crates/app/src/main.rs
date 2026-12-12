@@ -2648,13 +2648,7 @@ impl Render for State {
                                 ),
                         )
                     })
-                    .child(
-                        div()
-                             
-                            .text_sm()
-                            .text_color(c_sub)
-                            .child(self.t("Saved automatically on this PC.")),
-                    )
+                    
             }
         };
 
