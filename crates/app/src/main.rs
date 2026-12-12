@@ -204,6 +204,7 @@ struct State {
     show_picker: bool,
     picker_mounted: bool,
     picker_gen: u32,
+    picker_closed_at: Option<Instant>,
     picker_scroll: ScrollHandle,
     settings_scroll: ScrollHandle,
     about_scroll: ScrollHandle,
@@ -384,6 +385,7 @@ impl State {
             show_picker: false,
             picker_mounted: false,
             picker_gen: 0,
+            picker_closed_at: None,
             picker_scroll: ScrollHandle::new(),
             settings_scroll: ScrollHandle::new(),
             about_scroll: ScrollHandle::new(),
@@ -564,6 +566,7 @@ impl State {
     }
 
     fn open_picker(&mut self) {
+        self.picker_closed_at = None;
         self.show_picker = true;
         self.picker_mounted = true;
         self.picker_gen = self.picker_gen.wrapping_add(1);
@@ -574,6 +577,7 @@ impl State {
             return;
         }
         self.show_picker = false;
+        self.picker_closed_at = Some(Instant::now());
         if self.animations {
             cx.spawn(|entity: WeakEntity<State>, cx: &mut AsyncApp| {
                 let mut cx = (*cx).clone();
@@ -1529,7 +1533,7 @@ impl Render for State {
                         .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                                                     if this.show_picker {
                             this.close_picker(cx);
-                        } else {
+                        } else if !matches!(this.picker_closed_at, Some(t) if t.elapsed() < Duration::from_millis(300)) {
                             this.open_picker();
                         }
                             cx.notify();
@@ -2085,7 +2089,7 @@ impl Render for State {
                                                 |this, _ev: &ClickEvent, _w, cx| {
                                                                             if this.show_picker {
                             this.close_picker(cx);
-                        } else {
+                        } else if !matches!(this.picker_closed_at, Some(t) if t.elapsed() < Duration::from_millis(300)) {
                             this.open_picker();
                         }
                                                     cx.notify();
