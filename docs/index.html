@@ -190,6 +190,23 @@
   .card p{font-size:15px;line-height:1.55;color:var(--muted)}
   @media (max-width:860px){ .cards{grid-template-columns:1fr} }
 
+
+  /* ---------- tab showcase ---------- */
+  .shots3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:40px}
+  .shot-card{
+    background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+    overflow:hidden;box-shadow:0 24px 48px var(--shadow);
+  }
+  .shot-card .imgwrap{height:400px;overflow:hidden;background:#111113;border-bottom:1px solid var(--line)}
+  .shot-card img{width:100%;height:100%;display:block;object-fit:cover;object-position:top center}
+  .shot-card .cap{padding:18px 20px 20px}
+  .shot-card h3{font-size:17px;font-weight:600;letter-spacing:-.01em;margin-bottom:6px}
+  .shot-card p{font-size:14px;line-height:1.55;color:var(--muted)}
+  @media (max-width:860px){
+    .shots3{grid-template-columns:1fr}
+    .shot-card .imgwrap{height:360px}
+  }
+
   .dl-list{margin-top:40px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--surface)}
   .dl-row{
     display:flex;align-items:center;justify-content:space-between;gap:16px;
@@ -284,7 +301,7 @@
       <button type="button" id="copyBtn" aria-label="Copy command">Copy</button>
     </div>
     <div class="shot-wrap rise" style="--d:.52s">
-      <div class="shot"><img src="screenshot.png" alt="FXCalc converter showing 100 USD converted into 165 currencies"></div>
+      <div class="shot"><img src="screenshot.png" alt="FXCalc converter showing 100 BHD converted into 165 currencies, with Calculator and Scientific tabs"></div>
     </div>
   </div>
 </header>
@@ -297,17 +314,36 @@
       <div class="card" data-reveal>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>
         <h3>165 currencies, offline</h3>
-        <p>Exchange rates are bundled in the app as a dated snapshot — the date is shown in the converter header, so you always know how fresh the numbers are</p>
+        <p>Exchange rates are bundled as a dated snapshot and refresh online on launch when available — the date is shown in the converter header, so you always know how fresh the numbers are</p>
       </div>
       <div class="card" data-reveal style="--d:.08s">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        <h3>Click a rate to copy it</h3>
-        <p>Converted values and calculator results copy to the clipboard on click. Converter and calculator keep separate inputs, so switching tabs never loses your place</p>
+        <h3>Three tabs, separate inputs</h3>
+        <p>Converter, calculator, and a scientific tab with trig, logs, and powers. Each keeps its own input, so switching tabs never loses your place — in 14 interface languages, Arabic included</p>
       </div>
       <div class="card" data-reveal style="--d:.16s">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
         <h3>Windows and Linux</h3>
         <p>A portable exe for Windows, a tarball or AppImage for Linux. The AppImage carries zsync update info, so Gear Lever can delta-update it</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="tabs">
+    <h2 class="sec-title" data-reveal>Three tabs in one small window</h2>
+    <p class="sec-sub" data-reveal style="--d:.08s">Converter, calculator, scientific — each keeps its own input</p>
+    <div class="shots3">
+      <div class="shot-card" data-reveal>
+        <div class="imgwrap"><img src="screenshot.png" alt="FXCalc converter tab" loading="lazy"></div>
+        <div class="cap"><h3>Converter</h3><p>165 currencies from one amount. Click a row to make it the base, click a value to copy it</p></div>
+      </div>
+      <div class="shot-card" data-reveal style="--d:.08s">
+        <div class="imgwrap"><img src="shot-calculator.png" alt="FXCalc calculator tab" loading="lazy"></div>
+        <div class="cap"><h3>Calculator</h3><p>Everyday arithmetic with parentheses and percent. Click the result to copy it</p></div>
+      </div>
+      <div class="shot-card" data-reveal style="--d:.16s">
+        <div class="imgwrap"><img src="shot-scientific.png" alt="FXCalc scientific tab with trig, log, and power keys" loading="lazy"></div>
+        <div class="cap"><h3>Scientific</h3><p>Trig and inverse trig, ln/log, roots, powers, factorial — with a Deg/Rad toggle</p></div>
       </div>
     </div>
   </section>
@@ -319,21 +355,21 @@
       <div class="dl-row">
         <div class="dl-meta">
           <div class="dl-name">fxcalc.exe</div>
-          <div class="dl-desc">Windows · 12.2 MB · portable, no installer</div>
+          <div class="dl-desc">Windows · 14.1 MB · portable, no installer</div>
         </div>
         <a class="dl-btn" href="https://github.com/El3ubid/fxcalc/releases/latest/download/fxcalc.exe">Download</a>
       </div>
       <div class="dl-row">
         <div class="dl-meta">
           <div class="dl-name">fxcalc-x86_64.AppImage</div>
-          <div class="dl-desc">Linux · 9.3 MB · chmod +x and run, updates via zsync</div>
+          <div class="dl-desc">Linux · 7.2 MB · chmod +x and run, updates via zsync</div>
         </div>
         <a class="dl-btn" href="https://github.com/El3ubid/fxcalc/releases/latest/download/fxcalc-x86_64.AppImage">Download</a>
       </div>
       <div class="dl-row">
         <div class="dl-meta">
           <div class="dl-name">fxcalc-linux-x64.tar.gz</div>
-          <div class="dl-desc">Linux · 9.2 MB · extract and run ./fxcalc</div>
+          <div class="dl-desc">Linux · 6.9 MB · extract and run ./fxcalc</div>
         </div>
         <a class="dl-btn" href="https://github.com/El3ubid/fxcalc/releases/latest/download/fxcalc-linux-x64.tar.gz">Download</a>
       </div>
@@ -343,7 +379,7 @@
 
 <footer>
   <p>FXCalc · MIT licensed · <a href="https://github.com/El3ubid/fxcalc" target="_blank" rel="noopener">github.com/El3ubid/fxcalc</a></p>
-  <p>Rates: ExchangeRate-API snapshot, 10 Dec 2026 · Built with Rust + GPUI</p>
+  <p>Rates: ExchangeRate-API · refreshed on launch, bundled snapshot works offline · Built with Rust + GPUI</p>
 </footer>
 
 <script>
