@@ -1,6 +1,6 @@
 [package]
 name = "fxcalc"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2021"
 license = "MIT"
 description = "Offline calculator with currency converter (Rust + GPUI)"
@@ -17,5 +17,5 @@ image = "0.25"
 anyhow = "1"
 sha2 = "0.10"
 gpui = { git = "https://github.com/zed-industries/gpui", branch = "main", package = "gpui" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", branch = "main", package = "gpui_platform" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", branch = "main", package = "gpui_platform", features = ["wayland", "x11"] }
 fxcalc-core = { path = "../core" }

@@ -364,6 +364,11 @@ fn rate_date_label(iso: &str, lang: Lang) -> String {
 /// Short user-facing release notes shown on the About page, newest first.
 const CHANGELOG: &[(&str, &str, &str)] = &[
     (
+        "v0.1.12",
+        "Fix: Linux build opened no window (missing Wayland/X11 backends)",
+        "إصلاح: بناء لينكس لا يفتح نافذة (غياب واجهتي Wayland وX11)",
+    ),
+    (
         "v0.1.11",
         "Scientific calculator tab; 14 interface languages including Arabic",
         "تبويب الآلة الحاسبة العلمية؛ 14 لغة للواجهة بما فيها العربية",
